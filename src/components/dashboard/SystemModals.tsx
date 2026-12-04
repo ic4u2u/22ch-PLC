@@ -168,7 +168,14 @@ interface ChannelDetailModalProps {
   unit: PressureUnit;
   isUnlocked: boolean;
   onClose: () => void;
-  onUpdateChannel: (id: number, updates: Partial<ChannelData>, detail: string, actionType?: string) => void;
+  onRequestPin?: () => void;
+  onUpdateChannel: (
+    id: number,
+    updates: Partial<ChannelData>,
+    detail: string,
+    actionType?: string,
+    applyToBank?: boolean
+  ) => void;
 }
 
 export function ChannelDetailModal({
@@ -177,21 +184,25 @@ export function ChannelDetailModal({
   unit,
   isUnlocked,
   onClose,
+  onRequestPin,
   onUpdateChannel,
 }: ChannelDetailModalProps) {
   const [confirmZero, setConfirmZero] = useState(false);
-  const [maxBar, setMaxBar] = useState(160);
+  const [maxBar, setMaxBar] = useState(150);
   const [warnBar, setWarnBar] = useState(35);
-  const [dangerBar, setDangerBar] = useState(15);
+  const [dangerBar, setDangerBar] = useState(7);
+  const [applyToBank, setApplyToBank] = useState(true);
 
   useEffect(() => {
     if (channel) {
-      setMaxBar(channel.maxBar || 160);
+      setMaxBar(channel.maxBar || 150);
       setWarnBar(channel.warnBar);
       setDangerBar(channel.dangerBar);
       setConfirmZero(false);
+      setApplyToBank(true);
     }
-  }, [channel]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [channel?.id]);
 
   if (!channel) return null;
 
@@ -266,6 +277,23 @@ export function ChannelDetailModal({
             ✕ 닫기
           </button>
         </div>
+
+        {!isUnlocked && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/60 bg-amber-950/40 px-3.5 py-2.5 text-xs">
+            <span className="font-bold text-amber-200">
+              🔒 현재 잠금 상태(읽기 전용)입니다. 숫자를 수정하려면 관리자 PIN(기본 1234)을 먼저 해제하세요.
+            </span>
+            {onRequestPin && (
+              <button
+                type="button"
+                onClick={onRequestPin}
+                className="rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-black text-slate-950 hover:bg-amber-300 transition-all whitespace-nowrap"
+              >
+                🔓 지금 PIN 해제하기
+              </button>
+            )}
+          </div>
+        )}
 
         {/* 순수 SVG 최근 1분 트렌드 + Chronos-Bolt/Granite-TTM 확률적 소진 예측 신뢰구간(P10~P90) */}
         <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950 p-3">
@@ -410,7 +438,16 @@ export function ChannelDetailModal({
           <span className="text-[11px] font-bold text-slate-400">
             🛡️ 가스별 안전 임계치 원클릭 프리셋:
           </span>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={applyToBank}
+                onChange={(e) => setApplyToBank(e.target.checked)}
+                className="h-3.5 w-3.5 accent-emerald-400"
+              />
+              이 뱅크(A/B 모두) 일괄 적용
+            </label>
             <button
               type="button"
               disabled={!isUnlocked}
@@ -439,9 +476,9 @@ export function ChannelDetailModal({
         </div>
 
         {/* 최대압력(S-03/04) / 절체압력(S-05/06) / 예고압력 임계값 저장 */}
-        <div className="mt-4 flex flex-wrap items-end gap-3">
-          <div className="flex-1 min-w-[120px]">
-            <label className="text-xs font-bold text-cyan-300 whitespace-nowrap">
+        <div className="mt-4 grid grid-cols-1 sm:grid-cols-4 items-end gap-3">
+          <div className="min-w-0">
+            <label className="block text-xs font-bold text-cyan-300 truncate">
               최대압력 (20~300 bar)
             </label>
             <input
@@ -452,12 +489,12 @@ export function ChannelDetailModal({
               disabled={!isUnlocked}
               value={maxBar}
               onChange={(e) => setMaxBar(Number(e.target.value))}
-              className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-cyan-300"
+              className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-cyan-300 disabled:opacity-50"
             />
           </div>
-          <div className="flex-1 min-w-[120px]">
-            <label className="text-xs font-bold text-rose-300 whitespace-nowrap">
-              교체(절체)압력 (2~250 bar)
+          <div className="min-w-0">
+            <label className="block text-xs font-bold text-rose-300 truncate">
+              교체압력 (2~250 bar)
             </label>
             <input
               type="number"
@@ -467,18 +504,20 @@ export function ChannelDetailModal({
               disabled={!isUnlocked}
               value={dangerBar}
               onChange={(e) => setDangerBar(Number(e.target.value))}
-              className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-rose-300"
+              className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-rose-300 disabled:opacity-50"
             />
           </div>
-          <div className="flex-1 min-w-[120px]">
-            <label className="text-xs font-bold text-amber-300 whitespace-nowrap">예고압력 기준 (Bar)</label>
+          <div className="min-w-0">
+            <label className="block text-xs font-bold text-amber-300 truncate">
+              예고압력 기준 (bar)
+            </label>
             <input
               type="number"
               step="0.5"
               disabled={!isUnlocked}
               value={warnBar}
               onChange={(e) => setWarnBar(Number(e.target.value))}
-              className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-amber-300"
+              className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-amber-300 disabled:opacity-50"
             />
           </div>
           <button
@@ -491,10 +530,11 @@ export function ChannelDetailModal({
                 channel.id,
                 { maxBar: clampedMax, warnBar, dangerBar: clampedDanger },
                 `임계값 변경 (최대=${clampedMax} bar, 절체=${clampedDanger} bar, 예고=${warnBar} bar)`,
-                "THRESHOLD_UPDATE"
+                "THRESHOLD_UPDATE",
+                applyToBank
               );
             }}
-            className="min-h-[42px] rounded-xl bg-cyan-500 px-4 text-xs font-extrabold text-slate-950 disabled:opacity-40 whitespace-nowrap"
+            className="min-h-[42px] w-full rounded-xl bg-cyan-500 px-4 text-xs font-extrabold text-slate-950 disabled:opacity-40 whitespace-nowrap"
           >
             임계값 저장
           </button>

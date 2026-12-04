@@ -1491,7 +1491,44 @@ export default function Dashboard24() {
         unit={unit}
         isUnlocked={isUnlocked}
         onClose={() => setSelectedChannelId(null)}
-        onUpdateChannel={(id, updates, detail, actionType) => {
+        onRequestPin={() => setPinModalOpen(true)}
+        onUpdateChannel={(id, updates, detail, actionType, applyToBank) => {
+          const targetCh = channels.find((c) => c.id === id);
+          if (applyToBank && targetCh) {
+            const bankId = targetCh.bankId;
+            setChannels((prev) =>
+              prev.map((c) => (c.bankId === bankId ? { ...c, ...updates } : c))
+            );
+            const bankTarget = banks.find((b) => b.id === bankId);
+            if (bankTarget) {
+              const bankUpdates: Partial<BankConfig> = {};
+              if (updates.dangerBar !== undefined) bankUpdates.switchPressureBar = updates.dangerBar;
+              if (updates.warnBar !== undefined) bankUpdates.warnPressureBar = updates.warnBar;
+              if (Object.keys(bankUpdates).length > 0) {
+                setBanks((prev) =>
+                  prev.map((b) => (b.id === bankId ? { ...b, ...bankUpdates } : b))
+                );
+                sendWsCommand("UPDATE_BANK_CONFIG", {
+                  id: bankId,
+                  updates: bankUpdates,
+                  detail: `[뱅크 일괄 적용] ${detail}`,
+                  actor: "ADMIN",
+                });
+              }
+              [bankTarget.chA, bankTarget.chB].forEach((chId) => {
+                sendWsCommand("UPDATE_CHANNEL_CONFIG", {
+                  id: chId,
+                  updates,
+                  detail: `[뱅크 일괄 적용] ${detail}`,
+                  actionType,
+                  actor: "ADMIN",
+                });
+              });
+            }
+            showToast(`🎯 ${bankId} (A/B 모두) ${detail}`);
+            return;
+          }
+
           setChannels((prev) =>
             prev.map((c) => (c.id === id ? { ...c, ...updates } : c))
           );
