@@ -290,6 +290,130 @@ class LsXgtClient {
     return true;
   }
 
+  /**
+   * 범용 연속 바이트 읽기: Command 0x0054, DataType 0x0014
+   * (%MB200, %DB200, %MB0, %PB32 등 어떤 디바이스 영역이든 16비트 워드 배열로 반환)
+   */
+  async readContinuousWords(varName, wordCount = 1, opLabel = null, onTx = null) {
+    const varBuf = Buffer.from(varName, "ascii");
+    const byteCount = wordCount * 2;
+    const bodyLen = 2 + 2 + 2 + 2 + 2 + varBuf.length + 2;
+    const body = Buffer.alloc(bodyLen);
+    let offset = 0;
+
+    body.writeUInt16LE(0x0054, offset);
+    offset += 2; // Command: Read Request
+    body.writeUInt16LE(0x0014, offset);
+    offset += 2; // Data Type: Continuous Byte
+    body.writeUInt16LE(0x0000, offset);
+    offset += 2; // Reserved
+    body.writeUInt16LE(0x0001, offset);
+    offset += 2; // Block Count: 1
+    body.writeUInt16LE(varBuf.length, offset);
+    offset += 2; // Variable Name Length
+    varBuf.copy(body, offset);
+    offset += varBuf.length;
+    body.writeUInt16LE(byteCount, offset);
+
+    const header = this.buildHeader(bodyLen);
+    const response = await this.sendAndReceive(
+      Buffer.concat([header, body]),
+      opLabel || `READ ${varName} (${wordCount}W)`,
+      onTx
+    );
+
+    const errState = response.readUInt16LE(26);
+    if (errState !== 0) {
+      const errCode = response.length >= 30 ? response.readUInt16LE(28) : errState;
+      throw new Error(`XGT Read Error (${varName}): Code 0x${errCode.toString(16)}`);
+    }
+
+    const dataByteCount = response.readUInt16LE(30);
+    const words = [];
+    for (let i = 0; i < dataByteCount && 32 + i + 1 < response.length; i += 2) {
+      words.push(response.readUInt16LE(32 + i));
+    }
+    return words;
+  }
+
+  /**
+   * D 디바이스 연속 워드 읽기 (현장 규격: D100~D121 = %DB200부터 44바이트)
+   */
+  async readDWords(startDAddr = 100, wordCount = 22, onTx = null) {
+    return this.readContinuousWords(
+      `%DB${startDAddr * 2}`,
+      wordCount,
+      `READ D${startDAddr}~D${startDAddr + wordCount - 1} (${wordCount}W)`,
+      onTx
+    );
+  }
+
+  /**
+   * M 디바이스 연속 워드 읽기 (현장 규격: M0000~M003D = %MB0부터 8바이트)
+   */
+  async readMWords(startMWord = 0, wordCount = 4, onTx = null) {
+    return this.readContinuousWords(
+      `%MB${startMWord * 2}`,
+      wordCount,
+      `READ %MW${startMWord}~%MW${startMWord + wordCount - 1} (${wordCount}W)`,
+      onTx
+    );
+  }
+
+  /**
+   * P 디바이스 워드 읽기 (현장 규격: P160~P16B = %PW16 = %PB32 1워드)
+   */
+  async readPWord(pWordAddr = 16, onTx = null) {
+    const words = await this.readContinuousWords(
+      `%PB${pWordAddr * 2}`,
+      1,
+      `READ %PW${pWordAddr} (1W)`,
+      onTx
+    );
+    return words[0] ?? 0;
+  }
+
+  /**
+   * 단일 비트 쓰기: Command 0x0058, DataType 0x0000 (Bit %PX / %MX)
+   * @param {string} varName 예: "%PX256" 또는 "%MX2"
+   * @param {boolean|number} bitVal 1(ON) 또는 0(OFF)
+   */
+  async writeSingleBit(varName, bitVal) {
+    const varBuf = Buffer.from(varName, "ascii");
+    const bodyLen = 2 + 2 + 2 + 2 + 2 + varBuf.length + 2 + 1;
+    const body = Buffer.alloc(bodyLen);
+    let offset = 0;
+
+    body.writeUInt16LE(0x0058, offset);
+    offset += 2; // Command: Write Request
+    body.writeUInt16LE(0x0000, offset);
+    offset += 2; // Data Type: Bit
+    body.writeUInt16LE(0x0000, offset);
+    offset += 2; // Reserved
+    body.writeUInt16LE(0x0001, offset);
+    offset += 2; // Block Count: 1
+    body.writeUInt16LE(varBuf.length, offset);
+    offset += 2;
+    varBuf.copy(body, offset);
+    offset += varBuf.length;
+    body.writeUInt16LE(0x0001, offset);
+    offset += 2; // Data Size: 1 Byte
+    body.writeUInt8(bitVal ? 1 : 0, offset);
+
+    const header = this.buildHeader(bodyLen);
+    const response = await this.sendAndReceive(
+      Buffer.concat([header, body]),
+      `WRITE BIT ${varName}=${bitVal ? 1 : 0}`
+    );
+
+    const errState = response.readUInt16LE(26);
+    if (errState !== 0) {
+      const errCode = response.length >= 30 ? response.readUInt16LE(28) : errState;
+      throw new Error(`XGT Bit Write Error (${varName}): Code 0x${errCode.toString(16)}`);
+    }
+    return true;
+  }
+
   close() {
     if (this.socket) {
       this.socket.destroy();

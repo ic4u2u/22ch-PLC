@@ -11,6 +11,11 @@ const url = require("url");
 const { WebSocketServer } = require("ws");
 const ModbusRTU = require("modbus-serial");
 const { LsXgtClient } = require("./ls-xgt-client");
+const {
+  mapDWordsToUiPressures,
+  mapPlcBitsToUiStates,
+  getPlcMetaByUiChannel,
+} = require("./lib/plc-address-map");
 const { usbTowerLamp } = require("./usb-tower-lamp");
 const { db, DB_PATH, CHANNEL_COUNT, getSetting, setSetting, logAudit } = require("./lib/db");
 const {
@@ -32,6 +37,8 @@ const {
 
 const BRIDGE_PORT = Number(process.env.BRIDGE_PORT || 4000);
 const PLC_PROTOCOL = (process.env.PLC_PROTOCOL || "MODBUS").toUpperCase(); // "MODBUS" | "XGT"
+const PLC_XGT_ADDR_MODE = (process.env.PLC_XGT_ADDR_MODE || "FIELD_MAP").toUpperCase(); // "FIELD_MAP"(D100/M/P16) | "LEGACY_MW"(%MW100)
+const PLC_PRESSURE_SCALE = Number(process.env.PLC_PRESSURE_SCALE || 10); // 10: 1500=150.0bar | 1: 150=150bar
 const PLC_IP = process.env.PLC_IP || "127.0.0.1";
 const PLC_MODBUS_PORT = Number(process.env.PLC_MODBUS_PORT || 8502);
 const PLC_XGT_PORT = Number(process.env.PLC_XGT_PORT || 2004);
@@ -126,7 +133,37 @@ async function readPlcRegisters({ onTx = null, includeValves = true } = {}) {
   await ensurePlcConnected();
 
   if (PLC_PROTOCOL === "XGT") {
-    // %MW100~%MW121 (22워드 압력), 필요 시 %MW200~%MW221 (22워드 밸브)
+    if (PLC_XGT_ADDR_MODE === "FIELD_MAP") {
+      // [정호 현장 어드레스 맵] D100~D121 (압력 22W), %MW0~%MW3 (소진경보/공급스위치), %PW16 (P160~P16B 밸브)
+      const dWords = await xgtClient.readDWords(100, CHANNEL_COUNT, onTx);
+      const pressurePkt = xgtClient.lastPacket ? { ...xgtClient.lastPacket } : null;
+      const pressures = mapDWordsToUiPressures(dWords, PLC_PRESSURE_SCALE);
+
+      let valves = [...runtimeState.rawValves];
+      let emptyAlarms = Array(CHANNEL_COUNT).fill(false);
+      let supplySwitches = Array(CHANNEL_COUNT).fill(true);
+
+      if (includeValves) {
+        const mWords = await xgtClient.readMWords(0, 4);
+        const p16Word = await xgtClient.readPWord(16);
+        const mapped = mapPlcBitsToUiStates(mWords, p16Word, runtimeState.rawValves);
+        valves = mapped.valves;
+        emptyAlarms = mapped.emptyAlarms;
+        supplySwitches = mapped.supplySwitches;
+      }
+
+      const elapsedMs = Number(process.hrtime.bigint() - startNs) / 1e6;
+      if (pressurePkt) pushPacketLog(pressurePkt);
+      return {
+        pressures,
+        valves,
+        emptyAlarms,
+        supplySwitches,
+        latencyMs: Number(elapsedMs.toFixed(2)),
+      };
+    }
+
+    // [레거시 호환] %MW100~%MW121 (22워드 압력), 필요 시 %MW200~%MW221 (22워드 밸브)
     const pressures = await xgtClient.readWords(100, CHANNEL_COUNT, onTx);
     const pressurePkt = xgtClient.lastPacket ? { ...xgtClient.lastPacket } : null;
     const valves = includeValves
@@ -164,7 +201,22 @@ async function writePlcValve(channelIndex0to23, value0or1, reason = "원격 제�
   try {
     await ensurePlcConnected();
     if (PLC_PROTOCOL === "XGT") {
-      await xgtClient.writeSingleWord(200 + channelIndex0to23, cleanVal);
+      if (PLC_XGT_ADDR_MODE === "FIELD_MAP") {
+        const meta = getPlcMetaByUiChannel(channelIndex0to23);
+        if (!meta || meta.isExternalCabinet || meta.valveBit === null) {
+          console.log(
+            `[BRIDGE] CH-${String(channelIndex0to23 + 1).padStart(2, "0")}은 외부캐비넷 감시 전용 라인이므로 PLC 밸브 출력을 쓰지 않습니다.`
+          );
+          runtimeState.rawValves[channelIndex0to23] = cleanVal;
+          return;
+        }
+        // 정호님 PLC 규격: P16x ON(1)=열림(OPEN=0), OFF(0)=닫힘(SHUTOFF=1)
+        const bitIndex = 16 * 16 + meta.valveBit;
+        const plcBitVal = cleanVal === 0 ? 1 : 0;
+        await xgtClient.writeSingleBit(`%PX${bitIndex}`, plcBitVal);
+      } else {
+        await xgtClient.writeSingleWord(200 + channelIndex0to23, cleanVal);
+      }
     } else {
       await modbusClient.writeRegister(100 + channelIndex0to23, cleanVal);
     }
