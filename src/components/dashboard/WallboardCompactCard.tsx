@@ -12,11 +12,14 @@ import React from "react";
 import ThreeCylinderCanvas from "./ThreeCylinderCanvas";
 import {
   ChannelData,
+  LanguageMode,
   PressureUnit,
   formatChannelCode,
   formatPressureByUnit,
   getBankFacilityMeta,
+  getDisplayGasName,
   getGasPhysicsMeta,
+  getUiText,
   getUnitLabel,
 } from "./types";
 
@@ -26,6 +29,8 @@ interface CardCommonProps {
   chA: ChannelData;
   chB: ChannelData;
   unit: PressureUnit;
+  langMode?: LanguageMode;
+  warnPressureEnabled?: boolean;
   isUnlocked?: boolean;
   fontScale?: "NORMAL" | "LARGE";
   onToggleValve?: (channelId: number, nextValveState: number) => void;
@@ -106,6 +111,8 @@ export function OneScreenCylinderCard({
   chA,
   chB,
   unit,
+  langMode = "KO",
+  warnPressureEnabled = true,
   isUnlocked = false,
   fontScale = "NORMAL",
   onToggleValve,
@@ -113,6 +120,8 @@ export function OneScreenCylinderCard({
   onRequestPin,
 }: CardCommonProps) {
   const unitLabel = getUnitLabel(unit);
+  const uiText = getUiText(langMode);
+  const displayGasName = getDisplayGasName(chA, langMode);
   const meta = getBankFacilityMeta(bankNum);
   const isCabinet = meta.zone === "CABINET";
 
@@ -174,9 +183,9 @@ export function OneScreenCylinderCard({
         </div>
         <div
           className="text-xs sm:text-[13px] font-black text-white tracking-tight break-keep leading-tight"
-          title={chA.gasName}
+          title={displayGasName}
         >
-          {chA.gasName}
+          {displayGasName}
         </div>
       </div>
 
@@ -231,13 +240,15 @@ export function OneScreenCylinderCard({
               </div>
             )}
             <div className="mt-0.5 flex items-center justify-between text-[8px] text-rose-300/90 whitespace-nowrap">
-              <span>절체압력</span>
+              <span>{uiText.switchPressure}</span>
               <span>{formatPressureByUnit(chA.dangerBar, unit, chA.maxBar)}</span>
             </div>
-            <div className="flex items-center justify-between text-[8px] text-amber-300/90 whitespace-nowrap">
-              <span>예고압력</span>
-              <span>{formatPressureByUnit(chA.warnBar, unit, chA.maxBar)}</span>
-            </div>
+            {warnPressureEnabled && (
+              <div className="flex items-center justify-between text-[8px] text-amber-300/90 whitespace-nowrap">
+                <span>{uiText.warnPressure}</span>
+                <span>{formatPressureByUnit(chA.warnBar, unit, chA.maxBar)}</span>
+              </div>
+            )}
           </div>
           <button
             type="button"
@@ -251,7 +262,7 @@ export function OneScreenCylinderCard({
                 : "border border-slate-600 bg-slate-800/90 text-slate-300 hover:bg-emerald-500 hover:text-slate-950"
             }`}
           >
-            {isAOpen ? "공급중" : "예비대기"}
+            {isAOpen ? uiText.supplying : uiText.standby}
           </button>
         </div>
 
@@ -389,13 +400,15 @@ export function OneScreenCylinderCard({
               </div>
             )}
             <div className="mt-0.5 flex items-center justify-between text-[8px] text-rose-300/90 whitespace-nowrap">
-              <span>절체압력</span>
+              <span>{uiText.switchPressure}</span>
               <span>{formatPressureByUnit(chB.dangerBar, unit, chB.maxBar)}</span>
             </div>
-            <div className="flex items-center justify-between text-[8px] text-amber-300/90 whitespace-nowrap">
-              <span>예고압력</span>
-              <span>{formatPressureByUnit(chB.warnBar, unit, chB.maxBar)}</span>
-            </div>
+            {warnPressureEnabled && (
+              <div className="flex items-center justify-between text-[8px] text-amber-300/90 whitespace-nowrap">
+                <span>{uiText.warnPressure}</span>
+                <span>{formatPressureByUnit(chB.warnBar, unit, chB.maxBar)}</span>
+              </div>
+            )}
           </div>
           <button
             type="button"
@@ -409,7 +422,7 @@ export function OneScreenCylinderCard({
                 : "border border-slate-600 bg-slate-800/90 text-slate-300 hover:bg-emerald-500 hover:text-slate-950"
             }`}
           >
-            {isBOpen ? "공급중" : "예비대기"}
+            {isBOpen ? uiText.supplying : uiText.standby}
           </button>
         </div>
       </div>
@@ -433,12 +446,16 @@ export function MasterAlarmCard({
   chA,
   chB,
   unit,
+  langMode = "KO",
+  warnPressureEnabled = true,
   isUnlocked = false,
   onToggleValve,
   onSelectChannel,
   onRequestPin,
 }: CardCommonProps) {
   const unitLabel = getUnitLabel(unit);
+  const uiText = getUiText(langMode);
+  const displayGasName = getDisplayGasName(chA, langMode);
   const meta = getBankFacilityMeta(bankNum);
   const visA = getCylinderVisual(chA);
   const visB = getCylinderVisual(chB);
@@ -466,7 +483,7 @@ export function MasterAlarmCard({
             {meta.bankCode}
           </span>
           <span className="text-sm font-extrabold text-white whitespace-nowrap">
-            {chA.gasName}
+            {displayGasName}
           </span>
         </div>
         <span

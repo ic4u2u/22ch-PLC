@@ -12,9 +12,11 @@ import React, { useState } from "react";
 import {
   BankConfig,
   ChannelData,
+  LanguageMode,
   PressureUnit,
   formatPressureByUnit,
   getBankFacilityMeta,
+  getDisplayGasName,
   getUnitLabel,
 } from "./types";
 
@@ -22,6 +24,8 @@ interface BankManifoldTabProps {
   banks: BankConfig[];
   channels: ChannelData[];
   unit: PressureUnit;
+  langMode?: LanguageMode;
+  warnPressureEnabled?: boolean;
   isUnlocked: boolean;
   onUpdateBank: (
     bankId: string,
@@ -42,6 +46,8 @@ export default function BankManifoldTab({
   banks,
   channels,
   unit,
+  langMode = "KO",
+  warnPressureEnabled = true,
   isUnlocked,
   onUpdateBank,
   onRequestPin,
@@ -71,7 +77,7 @@ export default function BankManifoldTab({
 
   const handleParamAdjust = (
     bank: BankConfig,
-    field: "runTimeSec" | "mxFixedSec" | "outputVoltage",
+    field: "runTimeSec" | "mxFixedSec" | "outputVoltage" | "switchPressureBar",
     delta: number,
     min: number,
     max: number,
@@ -116,7 +122,7 @@ export default function BankManifoldTab({
               {meta.bankCode}
             </span>
             <span className="text-sm font-extrabold text-white whitespace-nowrap">
-              {bank.gasName}
+              {getDisplayGasName(bank, langMode)}
             </span>
           </div>
           {bank.standbyEmptyWarn ? (
@@ -317,6 +323,49 @@ export default function BankManifoldTab({
                 </button>
               </div>
             )}
+          </div>
+
+          <div className="flex items-center justify-between">
+            <span className="text-rose-300 font-bold">
+              🎯 개별 교체압력 ({bank.gasCode?.includes("C2H2") ? "기본 5.0b" : "기본 7.0b"})
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  handleParamAdjust(
+                    bank,
+                    "switchPressureBar",
+                    -0.5,
+                    2.0,
+                    50.0,
+                    "교체압력"
+                  )
+                }
+                className="h-7 w-9 rounded bg-slate-800 font-bold hover:bg-slate-700"
+              >
+                -0.5
+              </button>
+              <span className="w-16 text-center font-mono font-black text-amber-300">
+                {Number(bank.switchPressureBar ?? 7.0).toFixed(1)}b
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  handleParamAdjust(
+                    bank,
+                    "switchPressureBar",
+                    +0.5,
+                    2.0,
+                    50.0,
+                    "교체압력"
+                  )
+                }
+                className="h-7 w-9 rounded bg-slate-800 font-bold hover:bg-slate-700"
+              >
+                +0.5
+              </button>
+            </div>
           </div>
 
           <div className="flex items-center justify-between">

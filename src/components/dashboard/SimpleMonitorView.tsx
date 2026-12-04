@@ -12,8 +12,10 @@ import React, { useEffect, useState } from "react";
 import {
   ChannelData,
   DiagnosticsData,
+  LanguageMode,
   PressureUnit,
   formatPressureByUnit,
+  getDisplayGasName,
   getGasPhysicsMeta,
   getUnitLabel,
 } from "./types";
@@ -25,6 +27,8 @@ interface SimpleMonitorViewProps {
   channels: ChannelData[];
   diagnostics: DiagnosticsData;
   unit: PressureUnit;
+  langMode?: LanguageMode;
+  warnPressureEnabled?: boolean;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
   onExitSimpleView: () => void;
@@ -120,6 +124,8 @@ export default function SimpleMonitorView({
   channels,
   diagnostics,
   unit,
+  langMode = "KO",
+  warnPressureEnabled = true,
   isFullscreen,
   onToggleFullscreen,
   onExitSimpleView,
@@ -182,17 +188,10 @@ export default function SimpleMonitorView({
     const hasDanger = chA.status === "DANGER" || chB.status === "DANGER";
     const hasFault = chA.status === "SENSOR_FAULT" || chB.status === "SENSOR_FAULT";
     const hasReplace = aStyle.label === "교체필요" || bStyle.label === "교체필요";
-    const hasWarn = chA.status === "WARN" || chB.status === "WARN";
+    const hasWarn = warnPressureEnabled && (chA.status === "WARN" || chB.status === "WARN");
 
-    const gasShortCode = (chA.gasCode || "")
-      .replace(/\[.*?\]/g, "")
-      .replace(/\(.*?\)/g, "")
-      .trim();
-    const gasKoreanName = (chA.gasName || "")
-      .replace(/\[.*?\]/g, "")
-      .replace(/\(.*?\)/g, "")
-      .replace(/^[A-Za-z0-9\-]+\s*/g, "")
-      .trim() || chA.gasName;
+    const gasShortCode = getDisplayGasName(chA, "EN");
+    const gasKoreanName = getDisplayGasName(chA, langMode);
 
     const replaceSideLabel =
       isAAlert && isBAlert ? "좌·우(A/B)" : isAAlert ? "좌측 A" : isBAlert ? "우측 B" : "";

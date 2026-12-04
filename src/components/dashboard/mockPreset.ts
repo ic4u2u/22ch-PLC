@@ -18,104 +18,115 @@ import {
   TowerLampState,
 } from "./types";
 
-// 현장 실제 도면 & 한원케미칼 사양 반영 (줄바꿈이 절대 일어나지 않는 간결한 한글 표준 가스명)
+// 현장 실제 도면 & 새 표준 가스 순서 1~11번 반영 (한글/영문 두벌 지원)
 export const GAS_PRESET = [
-  // [제1구역] 가스캐비닛 1~5호 (5뱅크 = 10실린더)
+  // 1~5번
   {
-    name: "고순도메탄 (P-CH4)",
-    code: "P-CH4",
-    color: "#ef4444",
+    name: "질소(N5)",
+    engName: "N2(N5)",
+    code: "N2(N5)",
+    color: "#10b981",
     pinAX: 15,
     pinAY: 78,
     pinBX: 22,
     pinBY: 78,
   },
   {
-    name: "일반메탄 (G-CH4)",
-    code: "G-CH4",
-    color: "#f97316",
+    name: "질소(N35)",
+    engName: "N2(N35)",
+    code: "N2(N35)",
+    color: "#14b8a6",
     pinAX: 30,
     pinAY: 78,
     pinBX: 37,
     pinBY: 78,
   },
   {
-    name: "고순도수소 (P-H2)",
-    code: "P-H2",
-    color: "#eab308",
+    name: "헬륨(N5)",
+    engName: "HE(N5)",
+    code: "HE(N5)",
+    color: "#06b6d4",
     pinAX: 45,
     pinAY: 78,
     pinBX: 52,
     pinBY: 78,
   },
   {
-    name: "혼합가스 (Ar+H2)",
-    code: "Ar+H2",
-    color: "#84cc16",
+    name: "아르곤(N5)",
+    engName: "AR(N5)",
+    code: "AR(N5)",
+    color: "#3b82f6",
     pinAX: 60,
     pinAY: 78,
     pinBX: 67,
     pinBY: 78,
   },
   {
-    name: "아세틸렌 (C2H2)",
-    code: "C2H2",
-    color: "#ec4899",
+    name: "산소(N5)",
+    engName: "O2(N5)",
+    code: "O2(N5)",
+    color: "#6366f1",
     pinAX: 75,
     pinAY: 78,
     pinBX: 82,
     pinBY: 78,
   },
-  // [제2구역] 오토체인지 1~5호 (5뱅크 = 10실린더)
+  // 6~10번
   {
-    name: "고순도질소 (P-N2)",
-    code: "P-N2",
-    color: "#10b981",
+    name: "메탄(N5)",
+    engName: "CH4(N5)",
+    code: "CH4(N5)",
+    color: "#ef4444",
     pinAX: 27,
     pinAY: 43,
     pinBX: 34,
     pinBY: 43,
   },
   {
-    name: "일반질소 (G-N2)",
-    code: "G-N2",
-    color: "#14b8a6",
+    name: "메탄(N35)",
+    engName: "CH4(N35)",
+    code: "CH4(N35)",
+    color: "#f97316",
     pinAX: 41,
     pinAY: 43,
     pinBX: 48,
     pinBY: 43,
   },
   {
-    name: "고순도헬륨 (He)",
-    code: "He",
-    color: "#06b6d4",
+    name: "수소(n5)",
+    engName: "H2(N5)",
+    code: "H2(N5)",
+    color: "#eab308",
     pinAX: 55,
     pinAY: 43,
     pinBX: 62,
     pinBY: 43,
   },
   {
-    name: "고순도아르곤 (Ar)",
-    code: "Ar",
-    color: "#3b82f6",
+    name: "혼합가스(Ar+H2)",
+    engName: "MIX(AR+H2)",
+    code: "MIX(AR+H2)",
+    color: "#84cc16",
     pinAX: 69,
     pinAY: 43,
     pinBX: 76,
     pinBY: 43,
   },
   {
-    name: "고순도산소 (O2)",
-    code: "O2",
-    color: "#6366f1",
+    name: "아세틸렌(N5)",
+    engName: "C2H2(N5)",
+    code: "C2H2(N5)",
+    color: "#ec4899",
     pinAX: 83,
     pinAY: 43,
     pinBX: 90,
     pinBY: 43,
   },
-  // [제3구역] 수소저장소 오토체인지 6호 (1뱅크 = 2실린더)
+  // 11번: 수소(저장소)
   {
-    name: "일반수소 (G-H2)",
-    code: "G-H2",
+    name: "수소(저장소)",
+    engName: "H2(저장소)",
+    code: "H2(저장소)",
     color: "#a855f7",
     pinAX: 20,
     pinAY: 16,
@@ -124,19 +135,19 @@ export const GAS_PRESET = [
   },
 ];
 
-// 뱅크별 초기 주공급(OPEN) 방향 설정 (대부분 A통 OPEN / B통 CLOSE 대기, 4번·9번 뱅크는 B통 OPEN / A통 CLOSE 대기)
+// 뱅크별 초기 주공급(OPEN) 방향 설정
 const INITIAL_ACTIVE_SIDE_BY_BANK: ("A" | "B")[] = [
-  "A", // BANK-01: P-CH4 (A통 OPEN 22.5bar -> 곧 15bar 도달 시 B통으로 자동절체 시연!)
-  "A", // BANK-02: G-CH4 (A통 OPEN 33.8bar WARN / B통 CLOSE 148bar 대기)
-  "A", // BANK-03: P-H2
-  "B", // BANK-04: MIX(Ar+H2) (B통이 현재 OPEN 공급중, A통은 CLOSE 만충 대기)
-  "A", // BANK-05: C2H2
-  "A", // BANK-06: P-N2
-  "A", // BANK-07: G-N2
-  "A", // BANK-08: He
-  "B", // BANK-09: Ar (B통이 현재 OPEN 공급중, A통은 CLOSE 만충 대기)
-  "A", // BANK-10: O2
-  "A", // BANK-11: G-H2 (A통 OPEN 공급중, B통(CH-22) CLOSE 대기)
+  "A", // BANK-01: 질소(N5) / N2(N5)
+  "A", // BANK-02: 질소(N35) / N2(N35)
+  "A", // BANK-03: 헬륨(N5) / HE(N5)
+  "B", // BANK-04: 아르곤(N5) / AR(N5) (B통 OPEN, A통 CLOSE 대기)
+  "A", // BANK-05: 산소(N5) / O2(N5)
+  "A", // BANK-06: 메탄(N5) / CH4(N5)
+  "A", // BANK-07: 메탄(N35) / CH4(N35)
+  "A", // BANK-08: 수소(n5) / H2(N5)
+  "B", // BANK-09: 혼합가스(Ar+H2) / MIX(AR+H2) (B통 OPEN, A통 CLOSE 대기)
+  "A", // BANK-10: 아세틸렌(N5) / C2H2(N5) (교체압력 5.0 bar)
+  "A", // BANK-11: 수소(저장소) / H2(저장소)
 ];
 
 export const INITIAL_CHANNELS: ChannelData[] = Array.from({ length: 22 }, (_, idx) => {
@@ -146,15 +157,12 @@ export const INITIAL_CHANNELS: ChannelData[] = Array.from({ length: 22 }, (_, id
   const gas = GAS_PRESET[bankIdx];
   const activeSide = INITIAL_ACTIVE_SIDE_BY_BANK[bankIdx] || "A";
   const isOpenSide = side === activeSide;
-  const isAcetylene = bankIdx === 4; // 5번 캐비넷: C2H2(아세틸렌) 용해가스 (만충 25.0 bar)
+  const isAcetylene = bankIdx === 9; // 10번 뱅크: C2H2(N5) 아세틸렌 용해가스 (만충 25.0 bar, 교체 5.0 bar)
 
   const maxBar = isAcetylene ? 25.0 : 150.0;
-  const warnBar = isAcetylene ? 6.0 : 35.0;
-  const dangerBar = isAcetylene ? 2.5 : 15.0;
+  const warnBar = isAcetylene ? 8.0 : 35.0;
+  const dangerBar = isAcetylene ? 5.0 : 7.0;
 
-  // 실제 오토체인지 현장처럼:
-  // - OPEN(주공급) 통은 사용 중이므로 잔량이 감소 중
-  // - CLOSE(예비대기) 통은 밸브만 닫혀 있고 통 내부에는 만충 압력(148bar / C2H2는 24bar)이 대기 중!
   let initBar = isAcetylene
     ? isOpenSide
       ? 18.5
@@ -163,10 +171,10 @@ export const INITIAL_CHANNELS: ChannelData[] = Array.from({ length: 22 }, (_, id
     ? 112.0
     : 148.0;
 
-  if (id === 1) initBar = 22.5; // CH-01(A): 곧 15bar 이하로 떨어져 B통으로 자동 토글 시연
+  if (id === 1) initBar = 14.5; // CH-01(A): 곧 7bar 이하로 떨어져 B통으로 자동 토글 시연
   else if (id === 3) initBar = 33.8; // CH-03(A): 교체 주의(WARN) 시연
-  else if (id === 8) initBar = 96.0; // CH-08(B): MIX B통 공급 중
-  else if (id === 18) initBar = 88.5; // CH-18(B): Ar B통 공급 중
+  else if (id === 8) initBar = 96.0; // CH-08(B): AR B통 공급 중
+  else if (id === 18) initBar = 88.5; // CH-18(B): MIX B통 공급 중
 
   const initStatus: ChannelData["status"] = !isOpenSide
     ? "SHUTOFF"
@@ -182,6 +190,7 @@ export const INITIAL_CHANNELS: ChannelData[] = Array.from({ length: 22 }, (_, id
     side,
     name: `${side}실린더 [CH-${String(id).padStart(2, "0")}]`,
     gasName: gas.name,
+    gasEngName: gas.engName,
     gasCode: gas.code,
     color: gas.color,
     maxBar,
@@ -215,19 +224,20 @@ export const INITIAL_BANKS: BankConfig[] = Array.from({ length: 11 }, (_, idx) =
   const bankNum = idx + 1;
   const gas = GAS_PRESET[idx];
   const activeSide = INITIAL_ACTIVE_SIDE_BY_BANK[idx] || "A";
-  const isAcetylene = idx === 4;
+  const isAcetylene = idx === 9; // 10번 뱅크: 아세틸렌 (5.0 bar 교체)
   return {
     id: `BANK-${String(bankNum).padStart(2, "0")}`,
     bankNumber: bankNum,
     gasName: gas.name,
+    gasEngName: gas.engName,
     gasCode: gas.code,
     chA: idx * 2 + 1,
     chB: idx * 2 + 2,
     activeSide,
     mode: 1,
-    switchPressureBar: isAcetylene ? 2.5 : 15.0,
-    hysteresisBar: isAcetylene ? 0.5 : 3.0,
-    warnPressureBar: isAcetylene ? 6.0 : 35.0,
+    switchPressureBar: isAcetylene ? 5.0 : 7.0,
+    hysteresisBar: isAcetylene ? 1.0 : 2.0,
+    warnPressureBar: isAcetylene ? 8.0 : 35.0,
     runTimeSec: 5.0,
     mxFixedSec: 2.5,
     computedAiN: 1.8,

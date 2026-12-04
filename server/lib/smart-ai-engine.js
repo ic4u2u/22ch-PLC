@@ -207,10 +207,10 @@ async function evaluateBanksAndSwitch(
     );
     bank.computedAiN = computedAiN;
 
-    const switchBar = Number(bank.switchPressureBar || 20.0);
-    const hysteresisBar = Number(bank.hysteresisBar || 3.0);
-    const standbyReadyMinBar = switchBar + hysteresisBar; // 교체압력 + Hysteresis(3 bar)
-    const warnBar = Number(bank.warnPressureBar || 35.0);
+    const switchBar = Number(bank.switchPressureBar ?? 7.0);
+    const hysteresisBar = Number(bank.hysteresisBar ?? 2.0);
+    const standbyReadyMinBar = switchBar + hysteresisBar; // 교체압력 + Hysteresis
+    const warnBar = Number(bank.warnPressureBar ?? 35.0);
 
     // 센서 고장(SENSOR_FAULT)인 경우에는 밸브 오차단 및 오절체 방지!
     const primaryFault = primaryCh.status === "SENSOR_FAULT";

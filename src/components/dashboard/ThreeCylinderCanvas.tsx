@@ -10,7 +10,7 @@
 
 import React, { useEffect, useRef } from "react";
 import * as THREE from "three";
-import { ChannelData, getGasPhysicsMeta } from "./types";
+import { BubbleSpeedMode, ChannelData, getGasPhysicsMeta } from "./types";
 
 interface CylinderInstance {
   id: number;
@@ -40,12 +40,23 @@ interface SharedEngine {
   rafId: number | null;
   frameCount: number;
   clock: THREE.Clock;
+  bubbleTime: number;
+  lastElapsed: number;
+  speedMultiplier: number;
 }
 
 const RENDER_W = 140;
 const RENDER_H = 298;
 
 let engine: SharedEngine | null = null;
+let globalBubbleSpeedMultiplier = 1.0;
+
+export function setGlobalBubbleSpeedMode(mode: BubbleSpeedMode) {
+  globalBubbleSpeedMultiplier = mode === "SLOW" ? 0.32 : 1.0;
+  if (engine) {
+    engine.speedMultiplier = globalBubbleSpeedMultiplier;
+  }
+}
 
 function getOrCreateSharedEngine(): SharedEngine | null {
   if (typeof window === "undefined") return null;
@@ -199,6 +210,9 @@ function getOrCreateSharedEngine(): SharedEngine | null {
       rafId: null,
       frameCount: 0,
       clock: new THREE.Clock(),
+      bubbleTime: 0,
+      lastElapsed: 0,
+      speedMultiplier: globalBubbleSpeedMultiplier,
     };
     return engine;
   } catch {
@@ -213,6 +227,10 @@ function renderSharedLoop() {
   // 30fps 페이스로 렌더링해 22개 3D 실린더를 4K 환경에서도 매우 부드럽고 가볍게 유지
   if (engine.frameCount % 2 === 0 && engine.instances.size > 0) {
     const t = engine.clock.getElapsedTime();
+    const dt = Math.max(0, Math.min(0.1, t - engine.lastElapsed));
+    engine.lastElapsed = t;
+    engine.bubbleTime += dt * engine.speedMultiplier;
+    const bt = engine.bubbleTime;
 
     for (const inst of engine.instances.values()) {
       const ctx = inst.canvas.getContext("2d");
@@ -266,7 +284,7 @@ function renderSharedLoop() {
         engine.wheelMat.color.set("#38bdf8");
         engine.wheelMat.emissive.set("#0ea5e9");
         engine.wheelMat.emissiveIntensity = 0.9;
-        engine.wheelMesh.rotation.z = t * 1.6 + inst.id;
+        engine.wheelMesh.rotation.z = bt * 1.6 + inst.id;
       } else {
         engine.wheelMat.color.set("#64748b");
         engine.wheelMat.emissive.set("#0f172a");
@@ -282,7 +300,7 @@ function renderSharedLoop() {
         }
         p.visible = true;
         const cfg = engine!.particleOffsets[idx];
-        const prog = (t * cfg.speed + cfg.phase + inst.id * 0.13) % 1;
+        const prog = (bt * cfg.speed + cfg.phase + inst.id * 0.13) % 1;
         // 아래(0.25)에서 시작해 밸브 출구(2.85)까지 상승하며 중앙으로 수렴
         const y = 0.25 + prog * 2.55;
         const converge = prog > 0.7 ? 1 - (prog - 0.7) / 0.3 : 1;

@@ -6,10 +6,12 @@
  */
 
 export type PressureUnit = 0 | 1 | 2 | 3; // 0: PSI, 1: Bar(기본), 2: MPa, 3: %
+export type LanguageMode = "KO" | "EN";
+export type BubbleSpeedMode = "NORMAL" | "SLOW";
 
 // 상용 버전 정식 출시 전까지 화면 상단에 표시할 최신 버전 및 업데이트 일시 스탬프
 export const APP_UPDATE_STAMP =
-  "v2.12 · 업데이트: 2026-11-28 08:08 (22워드 즉시요청 %MB200 1회TX · XGT 패킷길이 12 00)";
+  "v2.13 · 업데이트: 2026-12-04 (11뱅크 새 표준순서 · 한/영 전환 · 개별 교체압력 · 예고압력 On/Off)";
 
 export type FacilityZone = "CABINET" | "AUTO_CHANGE";
 
@@ -45,6 +47,7 @@ export interface ChannelData {
   side: "A" | "B";
   name: string;
   gasName: string;
+  gasEngName?: string;
   gasCode: string;
   color: string;
   maxBar: number;
@@ -67,6 +70,7 @@ export interface BankConfig {
   id: string;
   bankNumber: number;
   gasName: string;
+  gasEngName?: string;
   gasCode: string;
   chA: number;
   chB: number;
@@ -82,6 +86,61 @@ export interface BankConfig {
   standbyEmptyWarn?: boolean;
   standbyReady?: boolean;
   switchingRemainingSec?: number | null;
+}
+
+/**
+ * 한/영 전환 모드에 따라 표준 가스 표시명 반환
+ */
+export function getDisplayGasName(
+  item: { gasName: string; gasEngName?: string; gasCode?: string },
+  lang: LanguageMode = "KO"
+): string {
+  if (lang === "EN") {
+    return item.gasEngName || item.gasCode || item.gasName;
+  }
+  return item.gasName;
+}
+
+/**
+ * 한/영 전환 모드에 따라 공통 UI 상태/배지 텍스트 반환
+ */
+export function getUiText(lang: LanguageMode = "KO") {
+  if (lang === "EN") {
+    return {
+      supplying: "SUPPLY",
+      standby: "STANDBY",
+      curPressure: "PV",
+      switchPressure: "SWITCH",
+      warnPressure: "WARN",
+      normalSupply: "✅ NORMAL",
+      warnLow: "⚠️ LOW WARN",
+      dangerLow: "🚨 SWITCHING",
+      sensorFault: "⚡ FAULT",
+      readyReplace: "🟢 REPLACE",
+      airtightOk: "🛡️ STANDBY",
+      emptyStandbyWarn: "⚠️ STANDBY EMPTY",
+      standbyReady: "✅ STANDBY OK",
+      manifoldNormal: "🔄 MANIFOLD OK",
+      processSupply: "PROCESS",
+    };
+  }
+  return {
+    supplying: "공급중",
+    standby: "예비대기",
+    curPressure: "현재압력",
+    switchPressure: "절체압력",
+    warnPressure: "예고압력",
+    normalSupply: "✅ 정상공급",
+    warnLow: "⚠️ 교체주의",
+    dangerLow: "🚨 위험저압",
+    sensorFault: "⚡ 센서점검",
+    readyReplace: "🟢 교체가능",
+    airtightOk: "🛡️ 기밀정상",
+    emptyStandbyWarn: "⚠️ 예비 실린더 교체요망",
+    standbyReady: "✅ 예비대기 완료",
+    manifoldNormal: "🔄 매니폴드 정상",
+    processSupply: "공정공급",
+  };
 }
 
 export interface TowerLampState {

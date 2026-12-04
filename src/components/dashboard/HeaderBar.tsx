@@ -14,7 +14,9 @@
 import React from "react";
 import {
   APP_UPDATE_STAMP,
+  BubbleSpeedMode,
   DiagnosticsData,
+  LanguageMode,
   PressureUnit,
   TowerLampState,
 } from "./types";
@@ -22,6 +24,15 @@ import {
 interface HeaderBarProps {
   unit: PressureUnit;
   onChangeUnit: (u: PressureUnit) => void;
+  langMode?: LanguageMode;
+  onToggleLangMode?: () => void;
+  bubbleSpeed?: BubbleSpeedMode;
+  onToggleBubbleSpeed?: () => void;
+  warnPressureEnabled?: boolean;
+  warnAutoRestoreRemainSec?: number | null;
+  onToggleWarnPressure?: (autoRestore2h?: boolean) => void;
+  preSwitchAlertEnabled?: boolean;
+  onTogglePreSwitchAlert?: () => void;
   isUnlocked: boolean;
   unlockRemainSec: number;
   onClickPinToggle: () => void;
@@ -53,6 +64,15 @@ const UNIT_OPTIONS: { code: PressureUnit; label: string; desc: string }[] = [
 export default function HeaderBar({
   unit,
   onChangeUnit,
+  langMode = "KO",
+  onToggleLangMode,
+  bubbleSpeed = "NORMAL",
+  onToggleBubbleSpeed,
+  warnPressureEnabled = true,
+  warnAutoRestoreRemainSec = null,
+  onToggleWarnPressure,
+  preSwitchAlertEnabled = true,
+  onTogglePreSwitchAlert,
   isUnlocked,
   unlockRemainSec,
   onClickPinToggle,
@@ -235,6 +255,84 @@ export default function HeaderBar({
                 <div className="text-[10px] opacity-80">{opt.desc}</div>
               </button>
             ))}
+          </div>
+
+          {/* 1.5 한/영 전환 · 뽀글이 속도 · 예고압력 On/Off · 30분전 사전알림 */}
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 p-1">
+            {onToggleLangMode && (
+              <button
+                type="button"
+                onClick={onToggleLangMode}
+                title="뱅크 가스명 및 상태 배지 한글/영문 전환"
+                className={`min-h-[36px] rounded-lg px-2.5 py-1 text-xs font-extrabold transition-all whitespace-nowrap ${
+                  langMode === "EN"
+                    ? "bg-indigo-500 text-white shadow"
+                    : "bg-slate-800 text-cyan-200 hover:bg-slate-700"
+                }`}
+              >
+                {langMode === "KO" ? "🌐 한글 / ENG" : "🌐 ENG / 한글"}
+              </button>
+            )}
+            {onToggleBubbleSpeed && (
+              <button
+                type="button"
+                onClick={onToggleBubbleSpeed}
+                title="실린더 내부 가스 뽀글이 상승 속도 선택 (보통 / 느리게)"
+                className={`min-h-[36px] rounded-lg px-2.5 py-1 text-xs font-extrabold transition-all whitespace-nowrap ${
+                  bubbleSpeed === "SLOW"
+                    ? "bg-teal-500/25 border border-teal-400/60 text-teal-200"
+                    : "bg-slate-800 text-slate-200 hover:bg-slate-700"
+                }`}
+              >
+                {bubbleSpeed === "NORMAL" ? "🫧 뽀글이: 보통" : "🫧 뽀글이: 느리게"}
+              </button>
+            )}
+            {onToggleWarnPressure && (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => onToggleWarnPressure(false)}
+                  title="예고(주의) 압력 알람 및 표시 On/Off (절체 위험 알람은 항상 유지)"
+                  className={`min-h-[36px] rounded-lg px-2.5 py-1 text-xs font-extrabold transition-all whitespace-nowrap ${
+                    warnPressureEnabled
+                      ? "bg-amber-500/20 border border-amber-400/50 text-amber-200 hover:bg-amber-500/30"
+                      : "bg-rose-500/25 border border-rose-400 text-rose-200 animate-pulse"
+                  }`}
+                >
+                  {warnPressureEnabled
+                    ? "🔔 예고압력 ON"
+                    : `⚠️ 예고압력 감시 꺼짐${
+                        warnAutoRestoreRemainSec !== null
+                          ? ` (${formatRemain(warnAutoRestoreRemainSec)} 후 자동복귀)`
+                          : ""
+                      }`}
+                </button>
+                {warnPressureEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleWarnPressure(true)}
+                    title="2시간 동안만 예고압력을 끄고 이후 자동으로 다시 켭니다"
+                    className="min-h-[36px] rounded-lg border border-slate-700 bg-slate-800/80 px-2 py-1 text-[11px] font-bold text-slate-300 hover:border-amber-400/50 hover:text-amber-200 transition-all whitespace-nowrap"
+                  >
+                    ⏱️ 2h 임시OFF
+                  </button>
+                )}
+              </div>
+            )}
+            {onTogglePreSwitchAlert && (
+              <button
+                type="button"
+                onClick={onTogglePreSwitchAlert}
+                title="Smart AI 감압속도 기반 교체압력 도달 30분 전 사전 알림"
+                className={`min-h-[36px] rounded-lg px-2.5 py-1 text-xs font-extrabold transition-all whitespace-nowrap ${
+                  preSwitchAlertEnabled
+                    ? "bg-sky-500/20 border border-sky-400/50 text-sky-200"
+                    : "bg-slate-800 text-slate-400 hover:bg-slate-700"
+                }`}
+              >
+                {preSwitchAlertEnabled ? "⏳ 30분전 알림 ON" : "⏳ 30분전 알림 OFF"}
+              </button>
+            )}
           </div>
 
           {/* 2. 유지보수자 PIN 잠금 & PIN 변경 버튼 */}

@@ -13,9 +13,11 @@ import {
   AlertItem,
   AuditLogItem,
   BankConfig,
+  BubbleSpeedMode,
   ChannelData,
   DiagnosticsData,
   HistoryLogItem,
+  LanguageMode,
   LeakTestLogItem,
   MonthlySummaryItem,
   PressureUnit,
@@ -25,6 +27,7 @@ import {
   playAlarmBeep,
   speakKoreanAlarm,
 } from "./dashboard/types";
+import { setGlobalBubbleSpeedMode } from "./dashboard/ThreeCylinderCanvas";
 import {
   INITIAL_ALERTS,
   INITIAL_AUDIT_LOGS,
@@ -70,6 +73,16 @@ export default function Dashboard24() {
 
   // 10번 스펙: FND 4단위 원클릭 변환기 (기본 1: Bar)
   const [unit, setUnit] = useState<PressureUnit>(1);
+  // 한글/영문 두벌 전환, 실린더 뽀글이 속도(보통/느리게), 예고압력 On/Off(+2h 자동복귀), 교체 30분 전 사전알림
+  const [langMode, setLangMode] = useState<LanguageMode>("KO");
+  const [bubbleSpeed, setBubbleSpeed] = useState<BubbleSpeedMode>("NORMAL");
+  const [warnPressureEnabled, setWarnPressureEnabled] = useState(true);
+  const [warnAutoRestoreAt, setWarnAutoRestoreAt] = useState<number | null>(null);
+  const [warnAutoRestoreRemainSec, setWarnAutoRestoreRemainSec] = useState<number | null>(null);
+  const [preSwitchAlertEnabled, setPreSwitchAlertEnabled] = useState(true);
+  const warnEnabledRef = useRef(true);
+  const preSwitchAlertRef = useRef(true);
+  const preSwitchNotifiedRef = useRef<Record<string, boolean>>({});
 
   // 서버 서명 토큰 기반 관리자 잠금 상태 (평문 PIN 클라이언트 보유 금지, 해제 시 300초 카운트다운)
   const authTokenRef = useRef<string>("");
@@ -130,8 +143,49 @@ export default function Dashboard24() {
   }, []);
 
   useEffect(() => {
+    warnEnabledRef.current = warnPressureEnabled;
+  }, [warnPressureEnabled]);
+
+  useEffect(() => {
+    preSwitchAlertRef.current = preSwitchAlertEnabled;
+  }, [preSwitchAlertEnabled]);
+
+  useEffect(() => {
+    setGlobalBubbleSpeedMode(bubbleSpeed);
+  }, [bubbleSpeed]);
+
+  useEffect(() => {
+    if (warnAutoRestoreAt === null) {
+      setWarnAutoRestoreRemainSec(null);
+      return;
+    }
+    const timer = setInterval(() => {
+      const remain = Math.max(0, Math.ceil((warnAutoRestoreAt - Date.now()) / 1000));
+      setWarnAutoRestoreRemainSec(remain);
+      if (remain <= 0) {
+        setWarnPressureEnabled(true);
+        setWarnAutoRestoreAt(null);
+        setWarnAutoRestoreRemainSec(null);
+        try {
+          window.localStorage.setItem("acsc_warn_enabled", "true");
+        } catch {}
+        showToast("🔔 2시간 임시 해제 만료: 예고압력 감시가 자동으로 다시 켜졌습니다.");
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [warnAutoRestoreAt, showToast]);
+
+  useEffect(() => {
     if (typeof window === "undefined") return;
     try {
+      const savedLang = window.localStorage.getItem("acsc_lang_mode");
+      if (savedLang === "EN" || savedLang === "KO") setLangMode(savedLang);
+      const savedBubble = window.localStorage.getItem("acsc_bubble_speed");
+      if (savedBubble === "SLOW" || savedBubble === "NORMAL") setBubbleSpeed(savedBubble);
+      const savedWarn = window.localStorage.getItem("acsc_warn_enabled");
+      if (savedWarn === "false") setWarnPressureEnabled(false);
+      const savedPreAlert = window.localStorage.getItem("acsc_preswitch_alert");
+      if (savedPreAlert === "false") setPreSwitchAlertEnabled(false);
       const savedCtrl = window.localStorage.getItem("acsc_controller_configs");
       if (savedCtrl) {
         const parsed = JSON.parse(savedCtrl);
@@ -311,9 +365,35 @@ export default function Dashboard24() {
               if (lamp) setTowerLamp(lamp);
               if (bks?.length) setBanks(bks);
               if (chs?.length) {
-                setChannels(chs);
+                const normalizedChs = chs.map((c: ChannelData) =>
+                  !warnEnabledRef.current && c.status === "WARN"
+                    ? { ...c, status: "NORMAL" as const }
+                    : c
+                );
+                setChannels(normalizedChs);
+                // 교체압력 도달 30분 전 사전 알림 (Smart AI 감압 속도 기반)
+                if (preSwitchAlertRef.current) {
+                  normalizedChs.forEach((c: ChannelData) => {
+                    const notifyKey = `${c.bankId}_${c.side}`;
+                    if (
+                      c.valveState === 0 &&
+                      c.status !== "DANGER" &&
+                      c.status !== "SENSOR_FAULT" &&
+                      c.remainingMinutesTotal > 0 &&
+                      c.remainingMinutesTotal <= 30 &&
+                      !preSwitchNotifiedRef.current[notifyKey]
+                    ) {
+                      preSwitchNotifiedRef.current[notifyKey] = true;
+                      showToast(
+                        `⏳ [교체 30분 전 사전알림] ${c.gasName} (${c.side}실린더) 약 ${c.remainingMinutesTotal}분 후 교체압력(${c.dangerBar} bar) 도달 예상!`
+                      );
+                    } else if (c.remainingMinutesTotal > 35) {
+                      preSwitchNotifiedRef.current[notifyKey] = false;
+                    }
+                  });
+                }
                 // 1분 트렌드 버퍼 업데이트 (최대 120개 포인트 = 60초)
-                chs.forEach((c: ChannelData) => {
+                normalizedChs.forEach((c: ChannelData) => {
                   const arr = trendMapRef.current[c.id] || [];
                   arr.push(c.pressureBar);
                   if (arr.length > 120) arr.shift();
@@ -392,7 +472,7 @@ export default function Dashboard24() {
 
           const openCh = chA.valveState === 0 ? chA : chB;
           const closeCh = chA.valveState === 0 ? chB : chA;
-          const isAcetylene = bIdx === 4; // 5번 캐비넷: C2H2(아세틸렌) 만충 25bar 규격
+          const isAcetylene = bIdx === 9; // 10번 뱅크: C2H2(N5) 아세틸렌 만충 25bar 규격 (교체압력 5bar)
           const fullRefillBar = isAcetylene ? 24.0 : 148.0;
           const emptyThreshold = openCh.dangerBar * 1.35;
 
@@ -453,11 +533,11 @@ export default function Dashboard24() {
               `🔄 [오토체인지 자동절체] ${openCh.gasName}: ${fromSide}실린더(${nextOpenCal}bar 저압) 예비대기 ➔ ${toSide}실린더(${closeCh.pressureBar}bar) 공급중 자동절체 완료!`
             );
           } else {
-            // 아직 절체압력 이상이면 정상/주의 상태 판정
+            // 아직 절체압력 이상이면 정상/주의 상태 판정 (예고압력 OFF 시 WARN 억제)
             openCh.status =
               nextOpenCal <= openCh.dangerBar
                 ? "DANGER"
-                : nextOpenCal <= openCh.warnBar
+                : warnEnabledRef.current && nextOpenCal <= openCh.warnBar
                 ? "WARN"
                 : "NORMAL";
             openCh.faultReason = null;
@@ -725,6 +805,8 @@ export default function Dashboard24() {
             channels={channels}
             unit={unit}
             onChangeUnit={setUnit}
+            langMode={langMode}
+            warnPressureEnabled={warnPressureEnabled}
             diagnostics={diagnostics}
             isStandaloneWallboard={true}
             isUnlocked={isUnlocked}
@@ -750,6 +832,89 @@ export default function Dashboard24() {
           <HeaderBar
             unit={unit}
             onChangeUnit={setUnit}
+            langMode={langMode}
+            onToggleLangMode={() => {
+              setLangMode((prev) => {
+                const next: LanguageMode = prev === "KO" ? "EN" : "KO";
+                try {
+                  window.localStorage.setItem("acsc_lang_mode", next);
+                } catch {}
+                showToast(
+                  next === "EN"
+                    ? "🌐 영문 표기 모드로 전환되었습니다 (N2, HE, AR, O2, CH4...)"
+                    : "🌐 한글 표기 모드로 전환되었습니다 (질소, 헬륨, 아르곤, 산소...)"
+                );
+                return next;
+              });
+            }}
+            bubbleSpeed={bubbleSpeed}
+            onToggleBubbleSpeed={() => {
+              setBubbleSpeed((prev) => {
+                const next: BubbleSpeedMode = prev === "NORMAL" ? "SLOW" : "NORMAL";
+                try {
+                  window.localStorage.setItem("acsc_bubble_speed", next);
+                } catch {}
+                showToast(
+                  next === "SLOW"
+                    ? "🫧 실린더 뽀글이 속도가 [느리게]로 변경되었습니다."
+                    : "🫧 실린더 뽀글이 속도가 [보통(기본)]으로 변경되었습니다."
+                );
+                return next;
+              });
+            }}
+            warnPressureEnabled={warnPressureEnabled}
+            warnAutoRestoreRemainSec={warnAutoRestoreRemainSec}
+            onToggleWarnPressure={(autoRestore2h) => {
+              if (autoRestore2h) {
+                setWarnPressureEnabled(false);
+                const restoreAt = Date.now() + 2 * 60 * 60 * 1000;
+                setWarnAutoRestoreAt(restoreAt);
+                setWarnAutoRestoreRemainSec(2 * 60 * 60);
+                try {
+                  window.localStorage.setItem("acsc_warn_enabled", "false");
+                } catch {}
+                showToast("⏱️ 예고압력 감시가 2시간 동안 꺼졌습니다. (2시간 후 자동 ON 복귀)");
+                return;
+              }
+              setWarnPressureEnabled((prev) => {
+                const next = !prev;
+                if (next) {
+                  setWarnAutoRestoreAt(null);
+                  setWarnAutoRestoreRemainSec(null);
+                }
+                try {
+                  window.localStorage.setItem("acsc_warn_enabled", String(next));
+                } catch {}
+                if (!next) {
+                  setChannels((curr) =>
+                    curr.map((c) =>
+                      c.status === "WARN" ? { ...c, status: "NORMAL" } : c
+                    )
+                  );
+                }
+                showToast(
+                  next
+                    ? "🔔 예고압력 감시가 켜졌습니다."
+                    : "⚠️ 예고압력 감시가 꺼졌습니다. (교체 위험 알람은 유지)"
+                );
+                return next;
+              });
+            }}
+            preSwitchAlertEnabled={preSwitchAlertEnabled}
+            onTogglePreSwitchAlert={() => {
+              setPreSwitchAlertEnabled((prev) => {
+                const next = !prev;
+                try {
+                  window.localStorage.setItem("acsc_preswitch_alert", String(next));
+                } catch {}
+                showToast(
+                  next
+                    ? "⏳ 교체압력 도달 30분 전 사전 알림이 켜졌습니다."
+                    : "⏳ 교체압력 도달 30분 전 사전 알림이 꺼졌습니다."
+                );
+                return next;
+              });
+            }}
             isUnlocked={isUnlocked}
             unlockRemainSec={unlockRemainSec}
             onClickPinToggle={() => {
@@ -914,6 +1079,8 @@ export default function Dashboard24() {
               <ChannelGridTab
                 channels={channels}
                 unit={unit}
+                langMode={langMode}
+                warnPressureEnabled={warnPressureEnabled}
                 isUnlocked={isUnlocked}
                 onSelectChannel={(ch) => setSelectedChannelId(ch.id)}
                 onRequestPin={() => setPinModalOpen(true)}
@@ -926,12 +1093,37 @@ export default function Dashboard24() {
                 banks={banks}
                 channels={channels}
                 unit={unit}
+                langMode={langMode}
+                warnPressureEnabled={warnPressureEnabled}
                 isUnlocked={isUnlocked}
                 onRequestPin={() => setPinModalOpen(true)}
                 onUpdateBank={(bankId, updates, detail) => {
                   setBanks((prev) =>
                     prev.map((b) => (b.id === bankId ? { ...b, ...updates } : b))
                   );
+                  if (updates.switchPressureBar !== undefined) {
+                    const targetBank = banks.find((b) => b.id === bankId);
+                    if (targetBank) {
+                      const nextDanger = Number(updates.switchPressureBar);
+                      setChannels((prev) =>
+                        prev.map((c) =>
+                          c.id === targetBank.chA || c.id === targetBank.chB
+                            ? { ...c, dangerBar: nextDanger }
+                            : c
+                        )
+                      );
+                      sendWsCommand("UPDATE_CHANNEL_CONFIG", {
+                        id: targetBank.chA,
+                        updates: { dangerBar: nextDanger },
+                        detail: `${bankId} A실린더 교체압력 동기화 (${nextDanger} bar)`,
+                      });
+                      sendWsCommand("UPDATE_CHANNEL_CONFIG", {
+                        id: targetBank.chB,
+                        updates: { dangerBar: nextDanger },
+                        detail: `${bankId} B실린더 교체압력 동기화 (${nextDanger} bar)`,
+                      });
+                    }
+                  }
                   sendWsCommand("UPDATE_BANK_CONFIG", {
                     id: bankId,
                     updates,
@@ -1122,6 +1314,8 @@ export default function Dashboard24() {
                 channels={channels}
                 unit={unit}
                 onChangeUnit={setUnit}
+                langMode={langMode}
+                warnPressureEnabled={warnPressureEnabled}
                 diagnostics={diagnostics}
                 isStandaloneWallboard={false}
                 isUnlocked={isUnlocked}

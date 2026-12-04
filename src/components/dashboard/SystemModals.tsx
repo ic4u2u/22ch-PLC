@@ -405,6 +405,39 @@ export function ChannelDetailModal({
           )}
         </div>
 
+        {/* 가스별 안전 프리셋 원클릭 복원 */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2">
+          <span className="text-[11px] font-bold text-slate-400">
+            🛡️ 가스별 안전 임계치 원클릭 프리셋:
+          </span>
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              disabled={!isUnlocked}
+              onClick={() => {
+                setMaxBar(150);
+                setWarnBar(35);
+                setDangerBar(7);
+              }}
+              className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-[11px] font-extrabold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
+            >
+              일반 고압가스 (150 / 35 / 7 bar)
+            </button>
+            <button
+              type="button"
+              disabled={!isUnlocked}
+              onClick={() => {
+                setMaxBar(25);
+                setWarnBar(8);
+                setDangerBar(5);
+              }}
+              className="rounded-lg border border-pink-500/40 bg-pink-500/15 px-2.5 py-1 text-[11px] font-extrabold text-pink-200 hover:bg-pink-500/25 disabled:opacity-40"
+            >
+              아세틸렌 전용 (25 / 8 / 5 bar)
+            </button>
+          </div>
+        </div>
+
         {/* 최대압력(S-03/04) / 절체압력(S-05/06) / 예고압력 임계값 저장 */}
         <div className="mt-4 flex flex-wrap items-end gap-3">
           <div className="flex-1 min-w-[120px]">

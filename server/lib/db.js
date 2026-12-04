@@ -25,104 +25,115 @@ const db = new Database(DB_PATH);
 db.pragma("journal_mode = WAL");
 db.pragma("synchronous = NORMAL");
 
-// 11뱅크(22채널) 특수가스 실제 현장 구성 프리셋 (가스캐비넷 5CH + 오토체인지 6CH)
+// 11뱅크(22채널) 특수가스 실제 현장 구성 프리셋 (가스캐비넷 5CH + 오토체인지 6CH · 새 표준 순서 1~11번)
 const GAS_LIST = [
-  // [구역 1] 하단 가스저장소 (CABINET 5CH = 10 실린더)
+  // 1~5번: 고순도/일반 질소, 헬륨, 아르곤, 산소 (교체압력 기본 7.0 bar)
   {
-    name: "P-CH4 [CH4(N5)] 고순도메탄",
-    code: "P-CH4(N5)",
-    color: "#ef4444",
+    name: "질소(N5)",
+    engName: "N2(N5)",
+    code: "N2(N5)",
+    color: "#10b981",
     pinAX: 15,
     pinAY: 78,
     pinBX: 22,
     pinBY: 78,
   },
   {
-    name: "G-CH4 [CH4(N35)] 일반메탄",
-    code: "G-CH4(N35)",
-    color: "#f97316",
+    name: "질소(N35)",
+    engName: "N2(N35)",
+    code: "N2(N35)",
+    color: "#14b8a6",
     pinAX: 30,
     pinAY: 78,
     pinBX: 37,
     pinBY: 78,
   },
   {
-    name: "P-H2 [H2(N5)] 고순도수소",
-    code: "P-H2(N5)",
-    color: "#eab308",
+    name: "헬륨(N5)",
+    engName: "HE(N5)",
+    code: "HE(N5)",
+    color: "#06b6d4",
     pinAX: 45,
     pinAY: 78,
     pinBX: 52,
     pinBY: 78,
   },
   {
-    name: "MIX(Ar+H2) 혼합가스",
-    code: "MIX(Ar+H2)",
-    color: "#84cc16",
+    name: "아르곤(N5)",
+    engName: "AR(N5)",
+    code: "AR(N5)",
+    color: "#3b82f6",
     pinAX: 60,
     pinAY: 78,
     pinBX: 67,
     pinBY: 78,
   },
   {
-    name: "C2H2 [C2H2(N5)] 아세틸렌",
-    code: "C2H2(N5)",
-    color: "#ec4899",
+    name: "산소(N5)",
+    engName: "O2(N5)",
+    code: "O2(N5)",
+    color: "#6366f1",
     pinAX: 75,
     pinAY: 78,
     pinBX: 82,
     pinBY: 78,
   },
-  // [구역 2] 상단 벽면 오토체인지 (자동절체기 5세트 = 10 실린더)
+  // 6~10번: 메탄(N5/N35), 수소(n5), 혼합가스(Ar+H2), 아세틸렌(N5)
   {
-    name: "P-N2 [N2(N5)] 고순도질소",
-    code: "P-N2(N5)",
-    color: "#10b981",
+    name: "메탄(N5)",
+    engName: "CH4(N5)",
+    code: "CH4(N5)",
+    color: "#ef4444",
     pinAX: 27,
     pinAY: 43,
     pinBX: 34,
     pinBY: 43,
   },
   {
-    name: "G-N2 [N2(N35)] 일반질소",
-    code: "G-N2(N35)",
-    color: "#14b8a6",
+    name: "메탄(N35)",
+    engName: "CH4(N35)",
+    code: "CH4(N35)",
+    color: "#f97316",
     pinAX: 41,
     pinAY: 43,
     pinBX: 48,
     pinBY: 43,
   },
   {
-    name: "He [He(N5)] 고순도헬륨",
-    code: "He(N5)",
-    color: "#06b6d4",
+    name: "수소(n5)",
+    engName: "H2(N5)",
+    code: "H2(N5)",
+    color: "#eab308",
     pinAX: 55,
     pinAY: 43,
     pinBX: 62,
     pinBY: 43,
   },
   {
-    name: "Ar [Ar(N5)] 고순도아르곤",
-    code: "Ar(N5)",
-    color: "#3b82f6",
+    name: "혼합가스(Ar+H2)",
+    engName: "MIX(AR+H2)",
+    code: "MIX(AR+H2)",
+    color: "#84cc16",
     pinAX: 69,
     pinAY: 43,
     pinBX: 76,
     pinBY: 43,
   },
   {
-    name: "O2 [O2(N5)] 고순도산소",
-    code: "O2(N5)",
-    color: "#6366f1",
+    name: "아세틸렌(N5)",
+    engName: "C2H2(N5)",
+    code: "C2H2(N5)",
+    color: "#ec4899",
     pinAX: 83,
     pinAY: 43,
     pinBX: 90,
     pinBY: 43,
   },
-  // [구역 3] 좌상단 별도 H2 저장소 (오토체인지 6번째 세트 = 2 실린더)
+  // 11번: 별도 H2 저장소
   {
-    name: "G-H2 [H2(N35)] 일반수소",
-    code: "G-H2(N35)",
+    name: "수소(저장소)",
+    engName: "H2(저장소)",
+    code: "H2(저장소)",
     color: "#a855f7",
     pinAX: 20,
     pinAY: 16,
@@ -137,18 +148,19 @@ function createDefaultChannelConfigs() {
     const bankIdx = Math.floor(idx / 2);
     const side = idx % 2 === 0 ? "A" : "B";
     const gas = GAS_LIST[bankIdx];
-    const isAcetylene = bankIdx === 4; // 5번 뱅크(CH-09, CH-10): C2H2 아세틸렌 용해가스 안전 규격(만충 25bar)
+    const isAcetylene = bankIdx === 9; // 10번 뱅크(CH-19, CH-20): C2H2 아세틸렌 용해가스 안전 규격(만충 25bar, 교체 5bar)
     return {
       id: chId,
       bankId: `BANK-${String(bankIdx + 1).padStart(2, "0")}`,
       side,
       name: `CH-${String(chId).padStart(2, "0")} [${side}]`,
       gasName: gas.name,
+      gasEngName: gas.engName,
       gasCode: gas.code,
       color: gas.color,
       maxBar: isAcetylene ? 25.0 : 150.0,
-      warnBar: isAcetylene ? 6.0 : 35.0,
-      dangerBar: isAcetylene ? 2.5 : 15.0,
+      warnBar: isAcetylene ? 8.0 : 35.0,
+      dangerBar: isAcetylene ? 5.0 : 7.0,
       calibrationOffset: 0.0,
       pinX: side === "A" ? gas.pinAX : gas.pinBX,
       pinY: side === "A" ? gas.pinAY : gas.pinBY,
@@ -160,19 +172,20 @@ function createDefaultBankConfigs() {
   return Array.from({ length: BANK_COUNT }, (_, idx) => {
     const bankNum = idx + 1;
     const gas = GAS_LIST[idx];
-    const isAcetylene = idx === 4; // 5번 뱅크: 아세틸렌 용해가스 전용 안전 임계치
+    const isAcetylene = idx === 9; // 10번 뱅크: 아세틸렌 용해가스 전용 안전 임계치 (교체압력 5.0 bar)
     return {
       id: `BANK-${String(bankNum).padStart(2, "0")}`,
       bankNumber: bankNum,
       gasName: gas.name,
+      gasEngName: gas.engName,
       gasCode: gas.code,
       chA: idx * 2 + 1,
       chB: idx * 2 + 2,
       activeSide: "A", // 현재 주 공급 실린더 ("A" 또는 "B")
       mode: 1, // 0: Auto, 1: Smart AI (기본), 2: Dual, 3: Moni
-      switchPressureBar: isAcetylene ? 3.0 : 20.0, // 교체(절체) 기준 압력 (bar)
-      hysteresisBar: isAcetylene ? 0.5 : 3.0, // Standby 유효 판정 히스테리시스 (bar)
-      warnPressureBar: isAcetylene ? 6.0 : 35.0, // 주의 기준 압력 (bar)
+      switchPressureBar: isAcetylene ? 5.0 : 7.0, // 교체(절체) 기준 압력 (일반 7.0 bar / 아세틸렌 5.0 bar)
+      hysteresisBar: isAcetylene ? 1.0 : 2.0, // Standby 유효 판정 히스테리시스 (bar)
+      warnPressureBar: isAcetylene ? 8.0 : 35.0, // 예고(주의) 기준 압력 (bar)
       runTimeSec: 5.0, // RUN Time (4.0 ~ 6.0s, 0.1단위)
       mxFixedSec: 2.5, // Auto 모드 고정 지연시간 MX (초)
       computedAiN: 1.8, // Smart AI 실시간 산출 지연시간 N (초)
@@ -254,13 +267,23 @@ function initDatabase() {
       );
     }
 
-    // [안전 보정 마이그레이션] 기존 DB에 5번 뱅크 아세틸렌(C2H2, CH-09/10)이 150bar로 잘못 저장되어 있으면 25bar 규격으로 자동 보정 (영점 보정값 보존)
+    // [안전 보정 마이그레이션] 구 순서(1번!=N2(N5)) 또는 아세틸렌(10번 뱅크) 임계치 미적용 시 새 표준 순서 및 교체압력(7bar/아세틸렌 5bar)으로 자동 보정 (영점 보정값 보존)
     try {
       const savedChs = JSON.parse(getSettingStmt.get("channel_configs").value);
-      if (Array.isArray(savedChs) && savedChs[8] && Number(savedChs[8].maxBar) > 30) {
+      const isLegacyOrder =
+        Array.isArray(savedChs) &&
+        savedChs.length === CHANNEL_COUNT &&
+        (savedChs[0]?.gasCode !== "N2(N5)" || !savedChs[0]?.gasEngName);
+      if (isLegacyOrder) {
+        const migratedChs = defaultChannels.map((defCh, idx) => ({
+          ...defCh,
+          calibrationOffset: Number(savedChs[idx]?.calibrationOffset || 0.0),
+        }));
+        upsertSettingStmt.run("channel_configs", JSON.stringify(migratedChs));
+      } else if (Array.isArray(savedChs) && savedChs[18] && Number(savedChs[18].maxBar) > 30) {
         const patchedChs = savedChs.map((ch) =>
-          ch.id === 9 || ch.id === 10
-            ? { ...ch, maxBar: 25.0, warnBar: 6.0, dangerBar: 2.5 }
+          ch.id === 19 || ch.id === 20
+            ? { ...ch, maxBar: 25.0, warnBar: 8.0, dangerBar: 5.0 }
             : ch
         );
         upsertSettingStmt.run("channel_configs", JSON.stringify(patchedChs));
@@ -268,10 +291,21 @@ function initDatabase() {
       const savedBksRow = getSettingStmt.get("bank_configs");
       if (savedBksRow) {
         const savedBks = JSON.parse(savedBksRow.value);
-        if (Array.isArray(savedBks) && savedBks[4] && Number(savedBks[4].switchPressureBar) > 10) {
+        const isLegacyBankOrder =
+          Array.isArray(savedBks) &&
+          savedBks.length === BANK_COUNT &&
+          (savedBks[0]?.gasCode !== "N2(N5)" || !savedBks[0]?.gasEngName);
+        if (isLegacyBankOrder) {
+          const migratedBks = defaultBanks.map((defBk, idx) => ({
+            ...defBk,
+            mode: savedBks[idx]?.mode ?? defBk.mode,
+            activeSide: savedBks[idx]?.activeSide ?? defBk.activeSide,
+          }));
+          upsertSettingStmt.run("bank_configs", JSON.stringify(migratedBks));
+        } else if (Array.isArray(savedBks) && savedBks[9] && Number(savedBks[9].switchPressureBar) > 10) {
           const patchedBks = savedBks.map((bk) =>
-            bk.bankNumber === 5
-              ? { ...bk, switchPressureBar: 3.0, hysteresisBar: 0.5, warnPressureBar: 6.0 }
+            bk.bankNumber === 10
+              ? { ...bk, switchPressureBar: 5.0, hysteresisBar: 1.0, warnPressureBar: 8.0 }
               : bk
           );
           upsertSettingStmt.run("bank_configs", JSON.stringify(patchedBks));

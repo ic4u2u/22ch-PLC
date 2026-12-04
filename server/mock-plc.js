@@ -19,7 +19,7 @@ const ENABLE_DEMO_FAULTS = process.env.MOCK_DEMO_FAULTS === "1";
 
 // 22채널 내부 압력 배열 (스케일 ×10: 1200 = 120.0 bar, 아세틸렌은 210 = 21.0 bar)
 const pressures = Array.from({ length: CHANNEL_COUNT }, (_, idx) => {
-  const isAcetylene = idx === 8 || idx === 9; // CH09, CH10 (5번 뱅크 아세틸렌)
+  const isAcetylene = idx === 18 || idx === 19; // CH19, CH20 (10번 뱅크 아세틸렌)
   const isPrimaryA = idx % 2 === 0;
   if (ENABLE_DEMO_FAULTS && idx === 3) return 80; // 선택적 인터록 시연 모드일 때만 CH04 빈 통 세팅
   if (isAcetylene) return isPrimaryA ? 210 : 240; // 21.0 bar (공급중) / 24.0 bar (만충대기)
@@ -41,8 +41,8 @@ setInterval(() => {
   tickCount += 1;
 
   for (let i = 0; i < CHANNEL_COUNT; i++) {
-    const isAcetylene = i === 8 || i === 9;
-    const minRefillTrigger = isAcetylene ? 35 : 180; // 3.5 bar / 18.0 bar 이하 빈 통
+    const isAcetylene = i === 18 || i === 19;
+    const minRefillTrigger = isAcetylene ? 50 : 70; // 5.0 bar / 7.0 bar 이하 빈 통
     const fullChargeVal = isAcetylene ? 240 : 1480; // 만충 24.0 bar / 148.0 bar
 
     if (valves[i] === 0) {

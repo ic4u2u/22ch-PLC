@@ -13,6 +13,7 @@ import {
   APP_UPDATE_STAMP,
   ChannelData,
   DiagnosticsData,
+  LanguageMode,
   PressureUnit,
   formatPressureByUnit,
   getBankFacilityMeta,
@@ -46,6 +47,8 @@ interface WallboardViewProps {
   channels: ChannelData[];
   unit: PressureUnit;
   onChangeUnit?: (u: PressureUnit) => void;
+  langMode?: LanguageMode;
+  warnPressureEnabled?: boolean;
   diagnostics: DiagnosticsData;
   isStandaloneWallboard: boolean;
   isUnlocked?: boolean;
@@ -65,6 +68,8 @@ export default function WallboardView({
   channels,
   unit,
   onChangeUnit,
+  langMode = "KO",
+  warnPressureEnabled = true,
   diagnostics,
   isStandaloneWallboard,
   isUnlocked = false,
@@ -250,6 +255,8 @@ export default function WallboardView({
           channels={channels}
           diagnostics={diagnostics}
           unit={unit}
+          langMode={langMode}
+          warnPressureEnabled={warnPressureEnabled}
           isFullscreen={isFullscreen}
           onToggleFullscreen={toggleFullscreen}
           onExitSimpleView={() => updateMode("LARGE_CYLINDER")}
@@ -654,6 +661,8 @@ export default function WallboardView({
                 chA={pair.chA}
                 chB={pair.chB}
                 unit={unit}
+                langMode={langMode}
+                warnPressureEnabled={warnPressureEnabled}
                 fontScale={fontScale}
                 isUnlocked={isUnlocked}
                 onToggleValve={onToggleValve}
@@ -678,6 +687,8 @@ export default function WallboardView({
               chA={pair.chA}
               chB={pair.chB}
               unit={unit}
+              langMode={langMode}
+              warnPressureEnabled={warnPressureEnabled}
               isUnlocked={isUnlocked}
               onToggleValve={onToggleValve}
               onSelectChannel={onSelectChannel}
@@ -713,6 +724,8 @@ export default function WallboardView({
               chA={pair.chA}
               chB={pair.chB}
               unit={unit}
+              langMode={langMode}
+              warnPressureEnabled={warnPressureEnabled}
               isUnlocked={isUnlocked}
               onToggleValve={(chId, next) => onToggleValve?.(chId, next)}
               onSelectChannel={(ch) => onSelectChannel?.(ch)}
@@ -808,6 +821,8 @@ export default function WallboardView({
                   chA={pair.chA}
                   chB={pair.chB}
                   unit={unit}
+                  langMode={langMode}
+                  warnPressureEnabled={warnPressureEnabled}
                   isUnlocked={isUnlocked}
                   onToggleValve={(chId, next) => onToggleValve?.(chId, next)}
                   onSelectChannel={(ch) => onSelectChannel?.(ch)}
@@ -838,6 +853,8 @@ export default function WallboardView({
                 chA={pair.chA}
                 chB={pair.chB}
                 unit={unit}
+                langMode={langMode}
+                warnPressureEnabled={warnPressureEnabled}
                 fontScale={fontScale}
                 isUnlocked={isUnlocked}
                 onToggleValve={onToggleValve}

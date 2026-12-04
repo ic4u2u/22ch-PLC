@@ -9,12 +9,14 @@
  */
 
 import React, { useState } from "react";
-import { ChannelData, PressureUnit } from "./types";
+import { ChannelData, LanguageMode, PressureUnit } from "./types";
 import CylinderPairCard from "./CylinderSvgGraphic";
 
 interface ChannelGridTabProps {
   channels: ChannelData[];
   unit: PressureUnit;
+  langMode?: LanguageMode;
+  warnPressureEnabled?: boolean;
   isUnlocked: boolean;
   onToggleValve: (channelId: number, nextValveState: number) => void;
   onSelectChannel: (ch: ChannelData) => void;
@@ -24,6 +26,8 @@ interface ChannelGridTabProps {
 export default function ChannelGridTab({
   channels,
   unit,
+  langMode = "KO",
+  warnPressureEnabled = true,
   isUnlocked,
   onToggleValve,
   onSelectChannel,
@@ -210,6 +214,8 @@ export default function ChannelGridTab({
                 chA={pair.chA}
                 chB={pair.chB}
                 unit={unit}
+                langMode={langMode}
+                warnPressureEnabled={warnPressureEnabled}
                 isUnlocked={isUnlocked}
                 onToggleValve={onToggleValve}
                 onSelectChannel={onSelectChannel}
@@ -250,6 +256,8 @@ export default function ChannelGridTab({
                 chA={pair.chA}
                 chB={pair.chB}
                 unit={unit}
+                langMode={langMode}
+                warnPressureEnabled={warnPressureEnabled}
                 isUnlocked={isUnlocked}
                 onToggleValve={onToggleValve}
                 onSelectChannel={onSelectChannel}

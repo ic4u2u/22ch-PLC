@@ -10,11 +10,14 @@ import React from "react";
 import ThreeCylinderCanvas from "./ThreeCylinderCanvas";
 import {
   ChannelData,
+  LanguageMode,
   PressureUnit,
   formatChannelCode,
   formatPressureByUnit,
   getBankFacilityMeta,
+  getDisplayGasName,
   getGasPhysicsMeta,
+  getUiText,
   getUnitLabel,
 } from "./types";
 
@@ -24,6 +27,8 @@ interface CylinderPairCardProps {
   chA: ChannelData;
   chB: ChannelData;
   unit: PressureUnit;
+  langMode?: LanguageMode;
+  warnPressureEnabled?: boolean;
   isUnlocked: boolean;
   onToggleValve: (channelId: number, nextValveState: number) => void;
   onSelectChannel: (ch: ChannelData) => void;
@@ -36,12 +41,16 @@ export default function CylinderPairCard({
   chA,
   chB,
   unit,
+  langMode = "KO",
+  warnPressureEnabled = true,
   isUnlocked,
   onToggleValve,
   onSelectChannel,
   onRequestPin,
 }: CylinderPairCardProps) {
   const unitLabel = getUnitLabel(unit);
+  const uiText = getUiText(langMode);
+  const displayGasName = getDisplayGasName(chA, langMode);
   const meta = getBankFacilityMeta(bankNum);
   const isCabinet = meta.zone === "CABINET";
 
@@ -139,7 +148,7 @@ export default function CylinderPairCard({
             {meta.bankCode}
           </span>
           <span className="whitespace-nowrap text-sm sm:text-base font-black text-white tracking-tight">
-            {chA.gasName}
+            {displayGasName}
           </span>
         </div>
         <div className="flex items-center gap-2 text-xs whitespace-nowrap">
@@ -216,7 +225,7 @@ export default function CylinderPairCard({
               className="mt-2 cursor-pointer rounded-lg border border-slate-800 bg-slate-950 p-2 text-right"
             >
               <div className="flex items-center justify-between whitespace-nowrap text-[11px] font-extrabold text-cyan-400">
-                <span>현재압력</span>
+                <span>{uiText.curPressure}</span>
                 <span className="font-mono text-[10px] text-slate-400">
                   {pctA}%
                 </span>
@@ -238,17 +247,19 @@ export default function CylinderPairCard({
             {/* 절체압력 & 예고압력 2단 분리 (줄바꿈 제로) */}
             <div className="mt-1.5 space-y-1 rounded-lg bg-slate-950/80 px-2 py-1.5 text-[11px]">
               <div className="flex items-center justify-between whitespace-nowrap">
-                <span className="font-extrabold text-rose-300">절체압력</span>
+                <span className="font-extrabold text-rose-300">{uiText.switchPressure}</span>
                 <span className="font-mono font-bold text-amber-300 tabular-nums">
                   {formatPressureByUnit(chA.dangerBar, unit, chA.maxBar)} {unitLabel}
                 </span>
               </div>
-              <div className="flex items-center justify-between whitespace-nowrap border-t border-slate-800/80 pt-1">
-                <span className="font-bold text-slate-400">예고압력</span>
-                <span className="font-mono font-bold text-slate-300 tabular-nums">
-                  {formatPressureByUnit(chA.warnBar, unit, chA.maxBar)} {unitLabel}
-                </span>
-              </div>
+              {warnPressureEnabled && (
+                <div className="flex items-center justify-between whitespace-nowrap border-t border-slate-800/80 pt-1">
+                  <span className="font-bold text-slate-400">{uiText.warnPressure}</span>
+                  <span className="font-mono font-bold text-slate-300 tabular-nums">
+                    {formatPressureByUnit(chA.warnBar, unit, chA.maxBar)} {unitLabel}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -266,7 +277,7 @@ export default function CylinderPairCard({
                   : "border border-slate-600 bg-slate-800/90 text-slate-300 hover:bg-emerald-600 hover:text-white"
               }`}
             >
-              {isAOpen ? "공급중" : "예비대기"}
+              {isAOpen ? uiText.supplying : uiText.standby}
             </button>
             <div className="mt-1.5 rounded-md bg-slate-950/90 px-1.5 py-1 text-center text-[10.5px] font-bold text-slate-300 whitespace-nowrap">
               {chA.remainingText}
@@ -433,17 +444,19 @@ export default function CylinderPairCard({
             {/* 절체압력 & 예고압력 2단 분리 (줄바꿈 제로) */}
             <div className="mt-1.5 space-y-1 rounded-lg bg-slate-950/80 px-2 py-1.5 text-[11px]">
               <div className="flex items-center justify-between whitespace-nowrap">
-                <span className="font-extrabold text-rose-300">절체압력</span>
+                <span className="font-extrabold text-rose-300">{uiText.switchPressure}</span>
                 <span className="font-mono font-bold text-amber-300 tabular-nums">
                   {formatPressureByUnit(chB.dangerBar, unit, chB.maxBar)} {unitLabel}
                 </span>
               </div>
-              <div className="flex items-center justify-between whitespace-nowrap border-t border-slate-800/80 pt-1">
-                <span className="font-bold text-slate-400">예고압력</span>
-                <span className="font-mono font-bold text-slate-300 tabular-nums">
-                  {formatPressureByUnit(chB.warnBar, unit, chB.maxBar)} {unitLabel}
-                </span>
-              </div>
+              {warnPressureEnabled && (
+                <div className="flex items-center justify-between whitespace-nowrap border-t border-slate-800/80 pt-1">
+                  <span className="font-bold text-slate-400">{uiText.warnPressure}</span>
+                  <span className="font-mono font-bold text-slate-300 tabular-nums">
+                    {formatPressureByUnit(chB.warnBar, unit, chB.maxBar)} {unitLabel}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -461,7 +474,7 @@ export default function CylinderPairCard({
                   : "border border-slate-600 bg-slate-800/90 text-slate-300 hover:bg-emerald-600 hover:text-white"
               }`}
             >
-              {isBOpen ? "공급중" : "예비대기"}
+              {isBOpen ? uiText.supplying : uiText.standby}
             </button>
             <div className="mt-1.5 rounded-md bg-slate-950/90 px-1.5 py-1 text-center text-[10.5px] font-bold text-slate-300 whitespace-nowrap">
               {chB.remainingText}
