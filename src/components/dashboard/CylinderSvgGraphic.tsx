@@ -135,50 +135,71 @@ export default function CylinderPairCard({
         borderTopWidth: "6px",
       }}
     >
-      {/* 1. 상단 3단 컬러 코딩 헤더: [1번 뱅크] + [가스명 1줄 고정] + [A/B공급 하이라이트] + [절체압력] */}
+      {/* 1. 상단 헤더: [1행] 뱅크명·가스명(좌) + 절체압력(우) / [2행] A공급(좌) ↔ B공급(우) 위치 대칭 배치 */}
       <div
-        className="flex flex-wrap items-center justify-between gap-1.5 border-b-2 border-dashed pb-2.5"
+        className="space-y-2 border-b-2 border-dashed pb-2.5"
         style={{ borderBottomColor: `${chA.color || "#0ea5e9"}66` }}
       >
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span
-            className="shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-black text-white shadow"
-            style={{ backgroundColor: chA.color || "#0284c7" }}
-          >
-            {meta.bankCode}
-          </span>
-          <span className="whitespace-nowrap text-sm sm:text-base font-black text-white tracking-tight">
-            {displayGasName}
-          </span>
-        </div>
-        <div className="flex items-center gap-2 text-xs whitespace-nowrap">
-          <span
-            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1 text-xs sm:text-sm font-black transition-all ${
-              isAOpen
-                ? "bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 shadow-[0_0_16px_rgba(251,191,36,0.65)] ring-2 ring-amber-200"
-                : "bg-gradient-to-r from-cyan-400 to-emerald-400 text-slate-950 shadow-[0_0_16px_rgba(52,211,153,0.65)] ring-2 ring-cyan-200"
-            }`}
-          >
-            <span className="relative flex h-2.5 w-2.5">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-slate-950 opacity-75" />
-              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-slate-950" />
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span
+              className="shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-black text-white shadow"
+              style={{ backgroundColor: chA.color || "#0284c7" }}
+            >
+              {meta.bankCode}
             </span>
-            {isAOpen ? "◀ A공급" : "B공급 ▶"}
-          </span>
-          <span className="whitespace-nowrap rounded-lg bg-slate-800 px-2.5 py-1 text-[11px] text-slate-300 font-bold">
-            절체압력{" "}
+            <span className="truncate whitespace-nowrap text-sm sm:text-base font-black text-white tracking-tight">
+              {displayGasName}
+            </span>
+          </div>
+          <span className="shrink-0 whitespace-nowrap rounded-lg bg-slate-800 px-2.5 py-1 text-[11px] text-slate-300 font-bold">
+            {uiText.switchPressure}{" "}
             <strong className="font-mono text-amber-300">
               {formatPressureByUnit(chA.dangerBar, unit, chA.maxBar)} {unitLabel}
             </strong>
           </span>
         </div>
+
+        {/* 2행: A공급일 때는 A실린더 위(좌측), B공급일 때는 B실린더 위(우측)에 강조 배지 위치 */}
+        <div className="grid grid-cols-2 items-center gap-2">
+          <div className="flex justify-start">
+            {isAOpen ? (
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-gradient-to-r from-amber-400 to-yellow-300 px-3 py-1 text-xs sm:text-sm font-black text-slate-950 shadow-[0_0_16px_rgba(251,191,36,0.65)] ring-2 ring-amber-200 transition-all">
+                <span className="relative flex h-2.5 w-2.5">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-slate-950 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-slate-950" />
+                </span>
+                ◀ A공급
+              </span>
+            ) : (
+              <span className="inline-flex items-center whitespace-nowrap rounded-lg border border-slate-700/80 bg-slate-900/70 px-2.5 py-1 text-[11px] font-bold text-slate-400">
+                A {uiText.standby}
+              </span>
+            )}
+          </div>
+          <div className="flex justify-end">
+            {!isAOpen ? (
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-gradient-to-r from-cyan-400 to-emerald-400 px-3 py-1 text-xs sm:text-sm font-black text-slate-950 shadow-[0_0_16px_rgba(52,211,153,0.65)] ring-2 ring-cyan-200 transition-all">
+                <span className="relative flex h-2.5 w-2.5">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-slate-950 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-slate-950" />
+                </span>
+                B공급 ▶
+              </span>
+            ) : (
+              <span className="inline-flex items-center whitespace-nowrap rounded-lg border border-slate-700/80 bg-slate-900/70 px-2.5 py-1 text-[11px] font-bold text-slate-400">
+                B {uiText.standby}
+              </span>
+            )}
+          </div>
+        </div>
       </div>
 
-      {/* 2. 중앙 비주얼 모식도: [좌측 A실린더 계기판(4칸)] + [중앙 자동절체기 & A/B 실린더 SVG(3칸)] + [우측 B실린더 계기판(4칸)] */}
-      <div className="mt-3 grid grid-cols-11 items-stretch gap-2 rounded-xl border border-slate-800/90 bg-slate-950 p-2">
+      {/* 2. 중앙 비주얼 모식도: [좌측 A실린더 계기판(4칸)] + [중앙 자동절체기 & A/B 실린더 SVG(4칸)] + [우측 B실린더 계기판(4칸)] */}
+      <div className="mt-3 grid grid-cols-12 items-stretch gap-2 rounded-xl border border-slate-800/90 bg-slate-950 p-2">
         {/* 좌측: A실린더 [CH-홀수] 현재압력 / 절체압력 / 예고압력 계기판 & 공급중/예비대기 버튼 (4칸) */}
         <div
-          className={`col-span-4 flex flex-col justify-between rounded-xl border-2 p-2 transition-all ${
+          className={`col-span-4 min-w-0 overflow-hidden flex flex-col justify-between rounded-xl border-2 p-2 transition-all ${
             isAOpen
               ? "border-emerald-400 bg-gradient-to-b from-emerald-950/35 to-slate-950 shadow-[0_0_20px_rgba(16,185,129,0.28)] ring-2 ring-emerald-400/75"
               : "border-slate-800 bg-slate-900/65 opacity-75"
@@ -285,11 +306,11 @@ export default function CylinderPairCard({
           </div>
         </div>
 
-        {/* 중앙: [자동절체기 레귤레이터 + Three.js 3D A/B 가스통 + 공급 애니메이션] (3칸) */}
+        {/* 중앙: [자동절체기 레귤레이터 + Three.js 3D A/B 가스통 + 공급 애니메이션] (4칸) */}
         <div
           onClick={() => onSelectChannel(chA)}
           title="클릭 시 상세 트렌드 및 영점 보정 창 열기"
-          className="col-span-3 flex flex-col items-center justify-between cursor-pointer rounded-xl border border-slate-800/80 bg-gradient-to-b from-slate-900 to-slate-950 p-1.5"
+          className="col-span-4 min-w-0 overflow-hidden flex flex-col items-center justify-between cursor-pointer rounded-xl border border-slate-800/80 bg-gradient-to-b from-slate-900 to-slate-950 p-1.5"
         >
           {/* 상단 자동절체기(오토체인지) 아날로그 게이지 헤드 */}
           <svg
@@ -342,18 +363,18 @@ export default function CylinderPairCard({
           </svg>
 
           {/* Three.js 3D A/B 고압가스 실린더 2기 + 실시간 공급 애니메이션 */}
-          <div className="my-1 flex w-full items-center justify-center gap-2">
+          <div className="my-1 flex w-full items-center justify-center gap-1 px-0.5">
             <ThreeCylinderCanvas
               ch={chA}
               gasColor={chA.color || "#0ea5e9"}
-              containerClassName="w-[46px] sm:w-[54px]"
-              badgeClassName="px-1.5 py-0.5 text-[10px]"
+              containerClassName="w-[42px] sm:w-[46px] max-w-[46%]"
+              badgeClassName="px-1 py-0.5 text-[9.5px]"
             />
             <ThreeCylinderCanvas
               ch={chB}
               gasColor={chA.color || "#0ea5e9"}
-              containerClassName="w-[46px] sm:w-[54px]"
-              badgeClassName="px-1.5 py-0.5 text-[10px]"
+              containerClassName="w-[42px] sm:w-[46px] max-w-[46%]"
+              badgeClassName="px-1 py-0.5 text-[9.5px]"
             />
           </div>
 
@@ -375,7 +396,7 @@ export default function CylinderPairCard({
 
         {/* 우측: B실린더 [CH-짝수] 현재압력 / 절체압력 / 예고압력 계기판 & 공급중/예비대기 버튼 (4칸) */}
         <div
-          className={`col-span-4 flex flex-col justify-between rounded-xl border-2 p-2 transition-all ${
+          className={`col-span-4 min-w-0 overflow-hidden flex flex-col justify-between rounded-xl border-2 p-2 transition-all ${
             isBOpen
               ? "border-emerald-400 bg-gradient-to-b from-emerald-950/35 to-slate-950 shadow-[0_0_20px_rgba(16,185,129,0.28)] ring-2 ring-emerald-400/75"
               : "border-slate-800 bg-slate-900/65 opacity-75"
