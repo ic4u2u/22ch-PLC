@@ -37,7 +37,7 @@ if errorlevel 1 (
 echo.
 echo [3/3] 무설치 포터블 Node.js(portable-node\node.exe) 준비 중...
 if exist "portable-node\node.exe" (
-  echo   - 이미 portable-node\node.exe 가 존재합니다. (건너뜀)
+  echo   - 이미 portable-node\node.exe 가 존재합니다. - 건너뜀
 ) else (
   mkdir "portable-node" 2>nul
   for /f "delims=" %%v in ('node -p "process.version"') do set "NODE_VER=%%v"

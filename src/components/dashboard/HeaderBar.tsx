@@ -123,18 +123,28 @@ export default function HeaderBar({
               </span>
             </div>
             <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-400">
-              <span className="inline-flex items-center gap-1.5 font-medium whitespace-nowrap">
-                <span
-                  className={`h-2.5 w-2.5 rounded-full ${
-                    diagnostics.plcConnected
-                      ? "bg-emerald-400 animate-pulse"
-                      : "bg-rose-500"
-                  }`}
-                />
-                {diagnostics.plcConnected
-                  ? `PLC 온라인 (${diagnostics.protocol} ${diagnostics.plcIp}:${diagnostics.plcPort} · ${diagnostics.latencyMs}ms)`
-                  : `PLC 재연결 대기 중 (${diagnostics.plcIp}:${diagnostics.plcPort})`}
-              </span>
+              {(() => {
+                // 브릿지 연결 여부(wsConnected)가 아닌 실제 PLC RX 데이터 수신 여부를 기준으로 표시등 결정
+                const isPlcRxConnected = Boolean(
+                  wsConnected &&
+                    diagnostics.plcConnected &&
+                    diagnostics.plcRxActive !== false
+                );
+                return (
+                  <span className="inline-flex items-center gap-1.5 font-medium whitespace-nowrap">
+                    <span
+                      className={`h-2.5 w-2.5 rounded-full ${
+                        isPlcRxConnected
+                          ? "bg-emerald-400 animate-pulse"
+                          : "bg-rose-500"
+                      }`}
+                    />
+                    {isPlcRxConnected
+                      ? `PLC RX 수신 중 (${diagnostics.protocol} ${diagnostics.plcIp}:${diagnostics.plcPort} · ${diagnostics.latencyMs}ms)`
+                      : `PLC RX 미수신 · 연결 대기 (${diagnostics.plcIp}:${diagnostics.plcPort})`}
+                  </span>
+                );
+              })()}
               {!wsConnected && onToggleVirtualData && (
                 <button
                   type="button"

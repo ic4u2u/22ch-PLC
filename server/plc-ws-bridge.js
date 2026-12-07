@@ -8,6 +8,10 @@ const http = require("http");
 const fs = require("fs");
 const os = require("os");
 const url = require("url");
+const { loadEnvFiles } = require("./lib/load-env");
+
+// .env.local / .env 환경변수 자동 로드 (배치 파일에서 직접 전달한 값이 최우선)
+loadEnvFiles();
 const { WebSocketServer } = require("ws");
 const ModbusRTU = require("modbus-serial");
 const { LsXgtClient } = require("./ls-xgt-client");
@@ -51,6 +55,8 @@ const runtimeState = {
   plcPort: PLC_PROTOCOL === "XGT" ? PLC_XGT_PORT : PLC_MODBUS_PORT,
   latencyMs: 0,
   lastPollAt: null,
+  lastRxAt: null,
+  rxPacketCount: 0,
   lastError: null,
   rawPressures: Array(CHANNEL_COUNT).fill(1200),
   rawValves: Array(CHANNEL_COUNT).fill(0),
@@ -137,6 +143,9 @@ async function readPlcRegisters({ onTx = null, includeValves = true } = {}) {
       // [정호 현장 어드레스 맵] D100~D121 (압력 22W), %MW0~%MW3 (소진경보/공급스위치), %PW16 (P160~P16B 밸브)
       const dWords = await xgtClient.readDWords(100, CHANNEL_COUNT, onTx);
       const pressurePkt = xgtClient.lastPacket ? { ...xgtClient.lastPacket } : null;
+      if (!pressurePkt || !pressurePkt.rxBytes || !Array.isArray(dWords) || dWords.length < CHANNEL_COUNT) {
+        throw new Error("XGT PLC RX 데이터 미수신 또는 응답 길이 부족");
+      }
       const pressures = mapDWordsToUiPressures(dWords, PLC_PRESSURE_SCALE);
 
       let valves = [...runtimeState.rawValves];
@@ -159,6 +168,7 @@ async function readPlcRegisters({ onTx = null, includeValves = true } = {}) {
         valves,
         emptyAlarms,
         supplySwitches,
+        rxBytes: pressurePkt.rxBytes,
         latencyMs: Number(elapsedMs.toFixed(2)),
       };
     }
@@ -166,12 +176,15 @@ async function readPlcRegisters({ onTx = null, includeValves = true } = {}) {
     // [레거시 호환] %MW100~%MW121 (22워드 압력), 필요 시 %MW200~%MW221 (22워드 밸브)
     const pressures = await xgtClient.readWords(100, CHANNEL_COUNT, onTx);
     const pressurePkt = xgtClient.lastPacket ? { ...xgtClient.lastPacket } : null;
+    if (!pressurePkt || !pressurePkt.rxBytes || !Array.isArray(pressures) || pressures.length < CHANNEL_COUNT) {
+      throw new Error("XGT PLC RX 데이터 미수신 또는 응답 길이 부족");
+    }
     const valves = includeValves
       ? await xgtClient.readWords(200, CHANNEL_COUNT)
       : [...runtimeState.rawValves];
     const elapsedMs = Number(process.hrtime.bigint() - startNs) / 1e6;
     if (pressurePkt) pushPacketLog(pressurePkt);
-    return { pressures, valves, latencyMs: Number(elapsedMs.toFixed(2)) };
+    return { pressures, valves, rxBytes: pressurePkt.rxBytes, latencyMs: Number(elapsedMs.toFixed(2)) };
   } else {
     // Modbus Holding Register Offset 0~21 (22채널 압력), 필요 시 Offset 100~121 (22채널 밸브)
     if (typeof onTx === "function") {
@@ -183,14 +196,19 @@ async function readPlcRegisters({ onTx = null, includeValves = true } = {}) {
       });
     }
     const pRes = await modbusClient.readHoldingRegisters(0, CHANNEL_COUNT);
+    if (!pRes || !Array.isArray(pRes.data) || pRes.data.length < CHANNEL_COUNT) {
+      throw new Error("Modbus PLC RX 데이터 미수신 또는 레지스터 길이 부족");
+    }
     const vRes = includeValves
       ? await modbusClient.readHoldingRegisters(100, CHANNEL_COUNT)
       : { data: [...runtimeState.rawValves] };
     const elapsedMs = Number(process.hrtime.bigint() - startNs) / 1e6;
-    pushPacketLog(buildModbusReadDump(0, CHANNEL_COUNT, pRes.data));
+    const dumpEntry = buildModbusReadDump(0, CHANNEL_COUNT, pRes.data);
+    pushPacketLog(dumpEntry);
     return {
       pressures: pRes.data,
       valves: vRes.data,
+      rxBytes: dumpEntry.rxBytes,
       latencyMs: Number(elapsedMs.toFixed(2)),
     };
   }
@@ -247,11 +265,14 @@ function getNetworkDiagnostics() {
     lanInterfaces: ipv4List,
     primaryLanIp: ipv4List[0]?.address || "127.0.0.1",
     plcConnected: runtimeState.plcConnected,
+    plcRxActive: Boolean(runtimeState.plcConnected && runtimeState.lastRxAt),
     protocol: runtimeState.protocol,
     plcIp: runtimeState.plcIp,
     plcPort: runtimeState.plcPort,
     latencyMs: runtimeState.latencyMs,
     lastPollAt: runtimeState.lastPollAt,
+    lastRxAt: runtimeState.lastRxAt,
+    rxPacketCount: runtimeState.rxPacketCount,
     lastError: runtimeState.lastError,
     dbSizeBytes,
     dbSizeKB: Number((dbSizeBytes / 1024).toFixed(1)),
@@ -405,7 +426,10 @@ const server = http.createServer(async (req, res) => {
       runtimeState.dumpWaitingRx = false;
       runtimeState.plcConnected = true;
       runtimeState.latencyMs = latencyMs;
-      runtimeState.lastPollAt = new Date().toISOString();
+      const nowIso = new Date().toISOString();
+      runtimeState.lastPollAt = nowIso;
+      runtimeState.lastRxAt = nowIso;
+      runtimeState.rxPacketCount += 1;
       runtimeState.lastError = null;
       runtimeState.rawPressures = pressures;
       runtimeState.rawValves = valves;
@@ -796,7 +820,10 @@ setInterval(async () => {
     commLostAlerted = false;
     runtimeState.plcConnected = true;
     runtimeState.latencyMs = latencyMs;
-    runtimeState.lastPollAt = new Date().toISOString();
+    const nowIso = new Date().toISOString();
+    runtimeState.lastPollAt = nowIso;
+    runtimeState.lastRxAt = nowIso;
+    runtimeState.rxPacketCount += 1;
     runtimeState.lastError = null;
     runtimeState.rawPressures = pressures;
     runtimeState.rawValves = valves;

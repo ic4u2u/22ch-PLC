@@ -26,7 +26,7 @@ netsh interface ip set address name="%ADAPTER_NAME%" static 192.168.0.100 255.25
 if %errorLevel% equ 0 (
     echo.
     echo ✅ [%ADAPTER_NAME%] 어댑터 고정 IP 설정이 완료되었습니다!
-    echo    이제 LS PLC(192.168.0.50)와 1:1 통신을 테스트합니다...
+    echo    이제 LS PLC [192.168.0.50]와 1:1 통신을 테스트합니다...
     ping -n 3 192.168.0.50
 ) else (
     echo.

@@ -305,6 +305,11 @@ export default function Dashboard24() {
       window.location.hostname.endsWith(".vercel.app")
     ) {
       setWsConnected(false);
+      setDiagnostics((prev) => ({
+        ...prev,
+        plcConnected: false,
+        plcRxActive: false,
+      }));
       return;
     }
 
@@ -427,14 +432,29 @@ export default function Dashboard24() {
 
         ws.onerror = () => {
           setWsConnected(false);
+          setDiagnostics((prev) => ({
+            ...prev,
+            plcConnected: false,
+            plcRxActive: false,
+          }));
         };
 
         ws.onclose = () => {
           setWsConnected(false);
+          setDiagnostics((prev) => ({
+            ...prev,
+            plcConnected: false,
+            plcRxActive: false,
+          }));
           reconnectTimer = setTimeout(connectWs, 2500);
         };
       } catch {
         setWsConnected(false);
+        setDiagnostics((prev) => ({
+          ...prev,
+          plcConnected: false,
+          plcRxActive: false,
+        }));
       }
     };
 

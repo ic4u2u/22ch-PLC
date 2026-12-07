@@ -43,6 +43,8 @@ interface SharedEngine {
   bubbleTime: number;
   lastElapsed: number;
   speedMultiplier: number;
+  contextLost: boolean;
+  contextLostAt: number;
 }
 
 const RENDER_W = 140;
@@ -194,7 +196,7 @@ function getOrCreateSharedEngine(): SharedEngine | null {
       });
     }
 
-    engine = {
+    const newEngine: SharedEngine = {
       renderer,
       scene,
       camera,
@@ -213,93 +215,223 @@ function getOrCreateSharedEngine(): SharedEngine | null {
       bubbleTime: 0,
       lastElapsed: 0,
       speedMultiplier: globalBubbleSpeedMultiplier,
+      contextLost: false,
+      contextLostAt: 0,
     };
+
+    const glCanvas = renderer.domElement;
+    glCanvas.addEventListener("webglcontextlost", (e) => {
+      e.preventDefault();
+      newEngine.contextLost = true;
+      newEngine.contextLostAt = Date.now();
+    });
+    glCanvas.addEventListener("webglcontextrestored", () => {
+      newEngine.contextLost = false;
+      newEngine.contextLostAt = 0;
+    });
+
+    engine = newEngine;
     return engine;
   } catch {
     return null;
   }
 }
 
+function draw2DFallbackCylinder(ctx: CanvasRenderingContext2D, inst: CylinderInstance) {
+  ctx.clearRect(0, 0, RENDER_W, RENDER_H);
+  const cx = RENDER_W / 2;
+  const bodyX = 28;
+  const bodyW = RENDER_W - 56;
+  const bodyTop = 88;
+  const bodyBottom = 258;
+  const bodyH = bodyBottom - bodyTop;
+  const pctRatio = Math.max(0.05, Math.min(1, inst.pct / 100));
+
+  const fillColor = inst.isFault
+    ? "#c084fc"
+    : !inst.isOpen
+    ? inst.isEmptyStandby
+      ? "#fb7185"
+      : "#475569"
+    : inst.isDanger
+    ? "#fb7185"
+    : inst.isWarn
+    ? "#fbbf24"
+    : inst.gasColor;
+
+  const ringColor = inst.isFault
+    ? "#a855f7"
+    : !inst.isOpen
+    ? inst.isEmptyStandby
+      ? "#f43f5e"
+      : "#334155"
+    : inst.isDanger
+    ? "#f43f5e"
+    : inst.isWarn
+    ? "#f59e0b"
+    : "#10b981";
+
+  // 바닥 상태 링
+  ctx.save();
+  ctx.strokeStyle = ringColor;
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.ellipse(cx, 268, 52, 11, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 실린더 외피 (반투명 유리/스틸)
+  ctx.fillStyle = "rgba(226, 232, 240, 0.18)";
+  ctx.strokeStyle = "rgba(226, 232, 240, 0.45)";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, bodyTop, bodyW / 2, Math.PI, 0);
+  ctx.lineTo(bodyX + bodyW, bodyBottom);
+  ctx.lineTo(bodyX, bodyBottom);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // 내부 가스 잔량
+  const fillH = Math.max(10, bodyH * pctRatio);
+  ctx.fillStyle = fillColor;
+  ctx.fillRect(bodyX + 6, bodyBottom - fillH - 4, bodyW - 12, fillH);
+
+  // 상단 밸브 스템 & 휠
+  ctx.fillStyle = "#facc15";
+  ctx.fillRect(cx - 8, 36, 16, 18);
+  ctx.strokeStyle = inst.isOpen ? "#38bdf8" : "#64748b";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.ellipse(cx, 30, 18, 6, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function recoverEngineIfLost(): SharedEngine | null {
+  if (!engine) return getOrCreateSharedEngine();
+  const gl = engine.renderer.getContext?.();
+  const isLost = engine.contextLost || (gl ? gl.isContextLost() : false);
+  if (!isLost) return engine;
+
+  // 컨텍스트 손실 후 2.5초 이상 복구되지 않으면 새 WebGLRenderer로 강제 재구축
+  if (engine.contextLostAt === 0) {
+    engine.contextLostAt = Date.now();
+  }
+  if (Date.now() - engine.contextLostAt < 2500) {
+    return engine;
+  }
+
+  const savedInstances = engine.instances;
+  const savedRafId = engine.rafId;
+  try {
+    engine.renderer.dispose();
+  } catch {
+    // 이미 손실된 컨텍스트 dispose 오류 무시
+  }
+  engine = null;
+  const rebuilt = getOrCreateSharedEngine();
+  if (rebuilt) {
+    for (const [id, inst] of savedInstances.entries()) {
+      rebuilt.instances.set(id, inst);
+    }
+    rebuilt.rafId = savedRafId;
+  }
+  return rebuilt;
+}
+
 function renderSharedLoop() {
-  if (!engine) return;
-  engine.frameCount += 1;
+  const activeEngine = recoverEngineIfLost();
+  if (!activeEngine) return;
+  activeEngine.frameCount += 1;
 
   // 30fps 페이스로 렌더링해 22개 3D 실린더를 4K 환경에서도 매우 부드럽고 가볍게 유지
-  if (engine.frameCount % 2 === 0 && engine.instances.size > 0) {
-    const t = engine.clock.getElapsedTime();
-    const dt = Math.max(0, Math.min(0.1, t - engine.lastElapsed));
-    engine.lastElapsed = t;
-    engine.bubbleTime += dt * engine.speedMultiplier;
-    const bt = engine.bubbleTime;
+  if (activeEngine.frameCount % 2 === 0 && activeEngine.instances.size > 0) {
+    const gl = activeEngine.renderer.getContext?.();
+    const isLost = activeEngine.contextLost || (gl ? gl.isContextLost() : false);
 
-    for (const inst of engine.instances.values()) {
+    if (isLost) {
+      for (const inst of activeEngine.instances.values()) {
+        const ctx = inst.canvas.getContext("2d");
+        if (ctx) draw2DFallbackCylinder(ctx, inst);
+      }
+      activeEngine.rafId = requestAnimationFrame(renderSharedLoop);
+      return;
+    }
+
+    const t = activeEngine.clock.getElapsedTime();
+    const dt = Math.max(0, Math.min(0.1, t - activeEngine.lastElapsed));
+    activeEngine.lastElapsed = t;
+    activeEngine.bubbleTime += dt * activeEngine.speedMultiplier;
+    const bt = activeEngine.bubbleTime;
+
+    for (const inst of activeEngine.instances.values()) {
       const ctx = inst.canvas.getContext("2d");
       if (!ctx) continue;
 
       const pctRatio = Math.max(0.05, Math.min(1, inst.pct / 100));
-      engine.fillMesh.scale.y = pctRatio;
-      engine.fillMesh.position.y = 0.18 + (1.7 * pctRatio) / 2;
+      activeEngine.fillMesh.scale.y = pctRatio;
+      activeEngine.fillMesh.position.y = 0.18 + (1.7 * pctRatio) / 2;
 
       if (inst.isFault) {
-        engine.fillMat.color.set("#c084fc");
-        engine.fillMat.emissive.set("#9333ea");
-        engine.fillMat.emissiveIntensity = 0.8 + 0.4 * Math.sin(t * 6);
-        engine.ringMat.color.set("#a855f7");
-        engine.ringMat.emissive.set("#a855f7");
-        engine.ringMat.emissiveIntensity = 1.4;
+        activeEngine.fillMat.color.set("#c084fc");
+        activeEngine.fillMat.emissive.set("#9333ea");
+        activeEngine.fillMat.emissiveIntensity = 0.8 + 0.4 * Math.sin(t * 6);
+        activeEngine.ringMat.color.set("#a855f7");
+        activeEngine.ringMat.emissive.set("#a855f7");
+        activeEngine.ringMat.emissiveIntensity = 1.4;
       } else if (!inst.isOpen) {
         const col = inst.isEmptyStandby ? "#fb7185" : "#475569";
         const em = inst.isEmptyStandby ? "#be123c" : "#1e293b";
-        engine.fillMat.color.set(col);
-        engine.fillMat.emissive.set(em);
-        engine.fillMat.emissiveIntensity = inst.isEmptyStandby ? 0.55 : 0.15;
-        engine.ringMat.color.set(inst.isEmptyStandby ? "#f43f5e" : "#334155");
-        engine.ringMat.emissive.set(inst.isEmptyStandby ? "#f43f5e" : "#0f172a");
-        engine.ringMat.emissiveIntensity = inst.isEmptyStandby ? 1.0 : 0.05;
+        activeEngine.fillMat.color.set(col);
+        activeEngine.fillMat.emissive.set(em);
+        activeEngine.fillMat.emissiveIntensity = inst.isEmptyStandby ? 0.55 : 0.15;
+        activeEngine.ringMat.color.set(inst.isEmptyStandby ? "#f43f5e" : "#334155");
+        activeEngine.ringMat.emissive.set(inst.isEmptyStandby ? "#f43f5e" : "#0f172a");
+        activeEngine.ringMat.emissiveIntensity = inst.isEmptyStandby ? 1.0 : 0.05;
       } else if (inst.isDanger) {
-        engine.fillMat.color.set("#fb7185");
-        engine.fillMat.emissive.set("#e11d48");
-        engine.fillMat.emissiveIntensity = 0.85 + 0.5 * Math.abs(Math.sin(t * 7));
-        engine.ringMat.color.set("#f43f5e");
-        engine.ringMat.emissive.set("#f43f5e");
-        engine.ringMat.emissiveIntensity = 1.8;
+        activeEngine.fillMat.color.set("#fb7185");
+        activeEngine.fillMat.emissive.set("#e11d48");
+        activeEngine.fillMat.emissiveIntensity = 0.85 + 0.5 * Math.abs(Math.sin(t * 7));
+        activeEngine.ringMat.color.set("#f43f5e");
+        activeEngine.ringMat.emissive.set("#f43f5e");
+        activeEngine.ringMat.emissiveIntensity = 1.8;
       } else if (inst.isWarn) {
-        engine.fillMat.color.set("#fbbf24");
-        engine.fillMat.emissive.set("#d97706");
-        engine.fillMat.emissiveIntensity = 0.85;
-        engine.ringMat.color.set("#f59e0b");
-        engine.ringMat.emissive.set("#f59e0b");
-        engine.ringMat.emissiveIntensity = 1.4;
+        activeEngine.fillMat.color.set("#fbbf24");
+        activeEngine.fillMat.emissive.set("#d97706");
+        activeEngine.fillMat.emissiveIntensity = 0.85;
+        activeEngine.ringMat.color.set("#f59e0b");
+        activeEngine.ringMat.emissive.set("#f59e0b");
+        activeEngine.ringMat.emissiveIntensity = 1.4;
       } else {
-        engine.fillMat.color.set(inst.gasColor);
-        engine.fillMat.emissive.set(inst.gasColor);
-        engine.fillMat.emissiveIntensity = 0.78 + 0.18 * Math.sin(t * 3 + inst.id);
-        engine.ringMat.color.set("#10b981");
-        engine.ringMat.emissive.set("#10b981");
-        engine.ringMat.emissiveIntensity = 1.4 + 0.5 * Math.sin(t * 4 + inst.id);
+        activeEngine.fillMat.color.set(inst.gasColor);
+        activeEngine.fillMat.emissive.set(inst.gasColor);
+        activeEngine.fillMat.emissiveIntensity = 0.78 + 0.18 * Math.sin(t * 3 + inst.id);
+        activeEngine.ringMat.color.set("#10b981");
+        activeEngine.ringMat.emissive.set("#10b981");
+        activeEngine.ringMat.emissiveIntensity = 1.4 + 0.5 * Math.sin(t * 4 + inst.id);
       }
 
       // 밸브 핸들 휠: 공급중일 때 밝은 네온 + 미세 회전
       if (inst.isOpen) {
-        engine.wheelMat.color.set("#38bdf8");
-        engine.wheelMat.emissive.set("#0ea5e9");
-        engine.wheelMat.emissiveIntensity = 0.9;
-        engine.wheelMesh.rotation.z = bt * 1.6 + inst.id;
+        activeEngine.wheelMat.color.set("#38bdf8");
+        activeEngine.wheelMat.emissive.set("#0ea5e9");
+        activeEngine.wheelMat.emissiveIntensity = 0.9;
+        activeEngine.wheelMesh.rotation.z = bt * 1.6 + inst.id;
       } else {
-        engine.wheelMat.color.set("#64748b");
-        engine.wheelMat.emissive.set("#0f172a");
-        engine.wheelMat.emissiveIntensity = 0.1;
-        engine.wheelMesh.rotation.z = 0;
+        activeEngine.wheelMat.color.set("#64748b");
+        activeEngine.wheelMat.emissive.set("#0f172a");
+        activeEngine.wheelMat.emissiveIntensity = 0.1;
+        activeEngine.wheelMesh.rotation.z = 0;
       }
 
       // 공급중일 때만 실린더 내부에서 밸브 출구로 실제 가스가 솟구쳐 올라가는 입자 애니메이션
-      engine.particles.forEach((p, idx) => {
+      activeEngine.particles.forEach((p, idx) => {
         if (!inst.isOpen) {
           p.visible = false;
           return;
         }
         p.visible = true;
-        const cfg = engine!.particleOffsets[idx];
+        const cfg = activeEngine.particleOffsets[idx];
         const prog = (bt * cfg.speed + cfg.phase + inst.id * 0.13) % 1;
         // 아래(0.25)에서 시작해 밸브 출구(2.85)까지 상승하며 중앙으로 수렴
         const y = 0.25 + prog * 2.55;
@@ -311,13 +443,13 @@ function renderSharedLoop() {
         (p.material as THREE.MeshBasicMaterial).opacity = Math.sin(prog * Math.PI) * 0.92;
       });
 
-      engine.renderer.render(engine.scene, engine.camera);
+      activeEngine.renderer.render(activeEngine.scene, activeEngine.camera);
       ctx.clearRect(0, 0, RENDER_W, RENDER_H);
-      ctx.drawImage(engine.renderer.domElement, 0, 0, RENDER_W, RENDER_H);
+      ctx.drawImage(activeEngine.renderer.domElement, 0, 0, RENDER_W, RENDER_H);
     }
   }
 
-  engine.rafId = requestAnimationFrame(renderSharedLoop);
+  activeEngine.rafId = requestAnimationFrame(renderSharedLoop);
 }
 
 interface ThreeCylinderCanvasProps {
@@ -340,9 +472,9 @@ export default function ThreeCylinderCanvas({
   useEffect(() => {
     const canvas = canvasRef.current;
     const eng = getOrCreateSharedEngine();
-    if (!canvas || !eng) return;
+    if (!canvas) return;
 
-    eng.instances.set(ch.id, {
+    const inst: CylinderInstance = {
       id: ch.id,
       canvas,
       pct,
@@ -352,21 +484,42 @@ export default function ThreeCylinderCanvas({
       isFault: ch.status === "SENSOR_FAULT",
       isWarn: ch.status === "WARN",
       isEmptyStandby: ch.valveState === 1 && ch.pressureBar <= (ch.dangerBar || 15),
-    });
+    };
 
+    if (!eng) {
+      // WebGL 초기화 자체가 실패한 저사양 환경에서도 2D 실린더 즉시 표시
+      const ctx = canvas.getContext("2d");
+      if (ctx) draw2DFallbackCylinder(ctx, inst);
+      return;
+    }
+
+    eng.instances.set(ch.id, inst);
     if (eng.rafId === null) {
       eng.rafId = requestAnimationFrame(renderSharedLoop);
     }
+  }, [ch.id, ch.valveState, ch.status, ch.pressureBar, ch.dangerBar, pct, gasColor]);
 
-    return () => {
-      if (!eng) return;
-      eng.instances.delete(ch.id);
-      if (eng.instances.size === 0 && eng.rafId !== null) {
-        cancelAnimationFrame(eng.rafId);
-        eng.rafId = null;
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        const eng = recoverEngineIfLost();
+        if (eng && eng.rafId === null && eng.instances.size > 0) {
+          eng.rafId = requestAnimationFrame(renderSharedLoop);
+        }
       }
     };
-  }, [ch.id, ch.valveState, ch.status, ch.pressureBar, ch.dangerBar, pct, gasColor]);
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      if (!engine) return;
+      engine.instances.delete(ch.id);
+      if (engine.instances.size === 0 && engine.rafId !== null) {
+        cancelAnimationFrame(engine.rafId);
+        engine.rafId = null;
+      }
+    };
+  }, [ch.id]);
 
   return (
     <div

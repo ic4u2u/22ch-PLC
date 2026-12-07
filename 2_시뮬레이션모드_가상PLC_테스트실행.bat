@@ -26,6 +26,10 @@ echo   ※ 종료하려면 이 창에서 아무 키나 누르세요.
 echo =====================================================================
 echo.
 
+set "PLC_PROTOCOL=MODBUS"
+set "PLC_IP=127.0.0.1"
+set "PLC_MODBUS_PORT=8502"
+
 start "ACSC-SIM-MOCK" /min "%NODE_EXE%" "%~dp0server\mock-plc.js"
 start "ACSC-SIM-BRIDGE" /min "%NODE_EXE%" "%~dp0server\plc-ws-bridge.js"
 

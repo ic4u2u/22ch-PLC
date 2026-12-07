@@ -164,11 +164,14 @@ export interface DiagnosticsData {
   lanInterfaces: { interface: string; address: string; netmask: string }[];
   primaryLanIp: string;
   plcConnected: boolean;
+  plcRxActive?: boolean;
   protocol: string;
   plcIp: string;
   plcPort: number;
   latencyMs: number;
   lastPollAt: string | null;
+  lastRxAt?: string | null;
+  rxPacketCount?: number;
   lastError: string | null;
   dbSizeBytes: number;
   dbSizeKB: number;

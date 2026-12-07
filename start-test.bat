@@ -22,7 +22,7 @@ if not exist ".env.local" (
 )
 
 if not exist "node_modules" (
-    echo [2/3] 필수 패키지 설치 중 (최초 1회, 약 1분 소요)...
+    echo [2/3] 필수 패키지 설치 중 [최초 1회, 약 1분 소요]...
     call npm install
     if %errorLevel% neq 0 (
         echo [오류] 패키지 설치 중 문제가 발생했습니다. 인터넷 연결을 확인해 주세요.
@@ -30,7 +30,7 @@ if not exist "node_modules" (
         exit /b 1
     )
 ) else (
-    echo [2/3] 필수 패키지 이미 설치됨 (건너뜀)
+    echo [2/3] 필수 패키지 이미 설치됨 - 건너뜀
 )
 
 echo [3/3] 가상 PLC + 브릿지 + 웹 대시보드 실행 중...

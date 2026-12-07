@@ -18,30 +18,55 @@ if "%NODE_EXE%"=="" (
   exit /b 1
 )
 
+set "ENV_PLC_IP="
+set "ENV_PLC_PROTOCOL="
+set "ENV_PLC_XGT_PORT="
+set "ENV_PLC_MODBUS_PORT="
+if exist "%~dp0.env.local" (
+  for /f "usebackq tokens=1,* delims==" %%a in ("%~dp0.env.local") do (
+    if "%%a"=="PLC_IP" set "ENV_PLC_IP=%%b"
+    if "%%a"=="PLC_PROTOCOL" set "ENV_PLC_PROTOCOL=%%b"
+    if "%%a"=="PLC_XGT_PORT" set "ENV_PLC_XGT_PORT=%%b"
+    if "%%a"=="PLC_MODBUS_PORT" set "ENV_PLC_MODBUS_PORT=%%b"
+  )
+)
+if "%ENV_PLC_IP%"=="" set "ENV_PLC_IP=192.168.1.10"
+if "%ENV_PLC_XGT_PORT%"=="" set "ENV_PLC_XGT_PORT=2004"
+if "%ENV_PLC_MODBUS_PORT%"=="" set "ENV_PLC_MODBUS_PORT=502"
+
 echo =====================================================================
 echo   [현장 실물 PLC 연결 모드] 광주 업체 PLC와 우리 모니터링을 연결합니다.
+echo   ※ .env.local 기본값: %ENV_PLC_IP% (%ENV_PLC_PROTOCOL%)
 echo   ※ 인터넷 연결 없이 오프라인에서도 바로 실행됩니다.
 echo =====================================================================
 echo.
 echo 1. PLC 통신 방식을 선택하세요:
-echo    [1] LS XGT 전용 프로토콜 (TCP 포트 2004 - LS 기본 설정)
-echo    [2] Modbus TCP 프로토콜  (TCP 포트 502  - 스마트 서버/표준)
+echo    [1] LS XGT 전용 프로토콜 (TCP 포트 %ENV_PLC_XGT_PORT% - LS 기본 설정)
+echo    [2] Modbus TCP 프로토콜  (TCP 포트 %ENV_PLC_MODBUS_PORT%  - 스마트 서버/표준)
 echo.
-set /p PROTO_SEL=번호 입력 (기본값 1, 그냥 엔터 치면 XGT): 
+set /p PROTO_SEL=번호 입력 (그냥 엔터 치면 .env.local 또는 XGT): 
 if "%PROTO_SEL%"=="2" (
   set PLC_PROTOCOL=MODBUS
-  set PLC_MODBUS_PORT=502
-  set SHOW_PORT=502
+  set PLC_MODBUS_PORT=%ENV_PLC_MODBUS_PORT%
+  set SHOW_PORT=%ENV_PLC_MODBUS_PORT%
+) else if "%PROTO_SEL%"=="1" (
+  set PLC_PROTOCOL=XGT
+  set PLC_XGT_PORT=%ENV_PLC_XGT_PORT%
+  set SHOW_PORT=%ENV_PLC_XGT_PORT%
+) else if /i "%ENV_PLC_PROTOCOL%"=="MODBUS" (
+  set PLC_PROTOCOL=MODBUS
+  set PLC_MODBUS_PORT=%ENV_PLC_MODBUS_PORT%
+  set SHOW_PORT=%ENV_PLC_MODBUS_PORT%
 ) else (
   set PLC_PROTOCOL=XGT
-  set PLC_XGT_PORT=2004
-  set SHOW_PORT=2004
+  set PLC_XGT_PORT=%ENV_PLC_XGT_PORT%
+  set SHOW_PORT=%ENV_PLC_XGT_PORT%
 )
 
 echo.
-set /p INPUT_IP=2. 현장 PLC IP 주소 입력 (기본값 192.168.1.10, 그냥 엔터 가능): 
+set /p INPUT_IP=2. 현장 PLC IP 주소 입력 (기본값 %ENV_PLC_IP%, 그냥 엔터 가능): 
 if "%INPUT_IP%"=="" (
-  set PLC_IP=192.168.1.10
+  set PLC_IP=%ENV_PLC_IP%
 ) else (
   set PLC_IP=%INPUT_IP%
 )

@@ -9,6 +9,11 @@
  * - 안전 인터록 시연 지원: 2번 뱅크 예비통(CH04)은 초기 빈 통(8.0 bar) 상태로 두어 빈 통 절체 차단 검증 지원
  */
 
+const { loadEnvFiles } = require("./lib/load-env");
+
+// .env.local / .env 환경변수 자동 로드
+loadEnvFiles();
+
 const ModbusRTU = require("modbus-serial");
 
 const HOST = process.env.MOCK_PLC_HOST || "127.0.0.1";

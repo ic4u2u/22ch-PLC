@@ -52,9 +52,9 @@ if "%RUN_MODE%"=="2" (
   set "USE_MOCK=0"
   echo.
   echo PLC 통신 방식을 선택하세요:
-  echo   [1] LS XGT 전용 프로토콜 (TCP 포트 2004 - LS 기본)
-  echo   [2] Modbus TCP 프로토콜  (TCP 포트 502)
-  set /p PROTO_SEL=번호 입력 (기본값 1): 
+  echo   [1] LS XGT 전용 프로토콜 - TCP 포트 2004, LS 기본
+  echo   [2] Modbus TCP 프로토콜  - TCP 포트 502
+  set /p PROTO_SEL=번호 입력 [기본값 1]: 
   if "!PROTO_SEL!"=="2" (
     set "PLC_PROTOCOL=MODBUS"
     set "PLC_MODBUS_PORT=502"
@@ -64,10 +64,16 @@ if "%RUN_MODE%"=="2" (
     set "PLC_XGT_PORT=2004"
     set "SHOW_PORT=2004"
   )
+  set "ENV_PLC_IP=192.168.1.10"
+  if exist "%~dp0.env.local" (
+    for /f "usebackq tokens=1,* delims==" %%a in ("%~dp0.env.local") do (
+      if "%%a"=="PLC_IP" if not "%%b"=="" set "ENV_PLC_IP=%%b"
+    )
+  )
   echo.
-  set /p INPUT_IP=현장 PLC IP 입력 (기본값 192.168.1.10, 그냥 엔터 가능): 
+  set /p INPUT_IP=현장 PLC IP 입력 [기본값 !ENV_PLC_IP!, 그냥 엔터 가능]: 
   if "!INPUT_IP!"=="" (
-    set "PLC_IP=192.168.1.10"
+    set "PLC_IP=!ENV_PLC_IP!"
   ) else (
     set "PLC_IP=!INPUT_IP!"
   )

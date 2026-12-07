@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ACSC 22채널 모니터링 — LS PLC 연동 프로토콜 규격서</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --card: #111827;
+      --inner: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --cyan: #22d3ee;
+      --emerald: #34d399;
+      --amber: #fbbf24;
+      --rose: #fb7185;
+      --indigo: #818cf8;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: "Pretendard", "Noto Sans KR", "Malgun Gothic", -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      padding: 24px 14px 60px;
+    }
+
+    .container {
+      max-width: 920px;
+      margin: 0 auto;
+    }
+
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #172554 100%);
+      border: 1px solid rgba(34, 211, 238, 0.35);
+      border-radius: 20px;
+      padding: 26px 24px;
+      margin-bottom: 20px;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
+    }
+
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .badge-cyan {
+      background: rgba(34, 211, 238, 0.15);
+      color: var(--cyan);
+      border: 1px solid rgba(34, 211, 238, 0.35);
+    }
+
+    .badge-emerald {
+      background: rgba(52, 211, 153, 0.15);
+      color: var(--emerald);
+      border: 1px solid rgba(52, 211, 153, 0.35);
+    }
+
+    .badge-indigo {
+      background: rgba(129, 140, 248, 0.15);
+      color: var(--indigo);
+      border: 1px solid rgba(129, 140, 248, 0.35);
+    }
+
+    h1 {
+      font-size: clamp(21px, 3.8vw, 28px);
+      font-weight: 800;
+      color: #ffffff;
+      margin-bottom: 8px;
+      letter-spacing: -0.02em;
+    }
+
+    .subtitle {
+      font-size: 14px;
+      color: #cbd5e1;
+    }
+
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+      gap: 12px;
+      margin-top: 18px;
+    }
+
+    .summary-item {
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+
+    .summary-label {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    .summary-val {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--cyan);
+      font-family: "Consolas", "Courier New", monospace;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 22px 20px;
+      margin-bottom: 18px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+    }
+
+    .card-title {
+      font-size: 17.5px;
+      font-weight: 800;
+      color: #ffffff;
+      margin-bottom: 14px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid rgba(51, 65, 85, 0.75);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+      margin-top: 8px;
+    }
+
+    th, td {
+      border: 1px solid var(--border);
+      padding: 10px 12px;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    th {
+      background: #172033;
+      color: var(--cyan);
+      font-weight: 800;
+      font-size: 13px;
+    }
+
+    td {
+      background: #0f172a;
+      color: #e2e8f0;
+    }
+
+    .mono {
+      font-family: "Consolas", "Courier New", monospace;
+      background: rgba(30, 41, 59, 0.9);
+      padding: 2px 6px;
+      border-radius: 5px;
+      color: #f8fafc;
+      font-size: 12.5px;
+    }
+
+    .hex-box {
+      background: #090e1a;
+      border: 1px solid #293548;
+      border-radius: 12px;
+      padding: 14px;
+      margin-top: 10px;
+      font-family: "Consolas", "Courier New", monospace;
+      font-size: 13px;
+      line-height: 1.8;
+      word-break: break-all;
+    }
+
+    .hex-header {
+      color: #93c5fd;
+    }
+
+    .hex-body {
+      color: #34d399;
+      font-weight: 700;
+    }
+
+    .hex-toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 8px;
+    }
+
+    .copy-btn {
+      background: rgba(34, 211, 238, 0.15);
+      color: var(--cyan);
+      border: 1px solid rgba(34, 211, 238, 0.4);
+      border-radius: 8px;
+      padding: 5px 12px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .copy-btn:hover {
+      background: rgba(34, 211, 238, 0.28);
+    }
+
+    .byte-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    .byte-item {
+      background: var(--inner);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 13px;
+    }
+
+    .byte-code {
+      font-family: "Consolas", "Courier New", monospace;
+      font-weight: 800;
+      color: var(--emerald);
+      margin-bottom: 3px;
+    }
+
+    .alert {
+      border-radius: 12px;
+      padding: 14px 16px;
+      font-size: 13.5px;
+      line-height: 1.65;
+      margin-top: 10px;
+    }
+
+    .alert-amber {
+      background: rgba(251, 191, 36, 0.1);
+      border: 1px solid rgba(251, 191, 36, 0.45);
+      color: #fde68a;
+    }
+
+    .alert-indigo {
+      background: rgba(129, 140, 248, 0.1);
+      border: 1px solid rgba(129, 140, 248, 0.45);
+      color: #c7d2fe;
+    }
+
+    .footer {
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 24px;
+    }
+
+    @media print {
+      body {
+        background: #ffffff;
+        color: #111827;
+        padding: 0;
+      }
+      .hero, .card, .summary-item, .byte-item, th, td, .hex-box {
+        background: #ffffff !important;
+        color: #111827 !important;
+        border-color: #cbd5e1 !important;
+        box-shadow: none !important;
+      }
+      .copy-btn {
+        display: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- 헤더 -->
+    <header class="hero">
+      <div class="badge-row">
+        <span class="badge badge-cyan">ACSC 22채널 스마트 관제</span>
+        <span class="badge badge-emerald">LS ELECTRIC XGT (FEnet)</span>
+        <span class="badge badge-indigo">개발자 전달용 규격서</span>
+      </div>
+      <h1>🔌 LS PLC 연동 프로토콜 규격서 (광주 현장용)</h1>
+      <p class="subtitle">
+        모니터링 PC(Client) ↔ 현장 LS PLC(Server) 간 실시간 22채널 압력 계측 및 밸브 상태 연동을 위한 통신 규격입니다.
+      </p>
+
+      <div class="summary-grid">
+        <div class="summary-item">
+          <div class="summary-label">통신 프로토콜 / 포트</div>
+          <div class="summary-val">LS XGT · TCP 2004</div>
+        </div>
+        <div class="summary-item">
+          <div class="summary-label">바이트 순서 (Endian)</div>
+          <div class="summary-val">Little-Endian</div>
+        </div>
+        <div class="summary-item">
+          <div class="summary-label">압력 읽기 영역 (22W)</div>
+          <div class="summary-val">%MW100~121 (%MB200)</div>
+        </div>
+        <div class="summary-item">
+          <div class="summary-label">밸브 영역 (22W)</div>
+          <div class="summary-val">%MW200~221 (%MB400)</div>
+        </div>
+      </div>
+    </header>
+
+    <!-- 1. 기본 통신 설정 -->
+    <section class="card">
+      <h2 class="card-title">1️⃣ 기본 통신 환경 설정</h2>
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 28%;">항목</th>
+            <th>규격 / 설정값</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>통신 프로토콜</strong></td>
+            <td>LS ELECTRIC <strong>XGT 전용 프로토콜 (FEnet)</strong> · Ethernet TCP/IP</td>
+          </tr>
+          <tr>
+            <td><strong>역할 및 포트</strong></td>
+            <td>PLC = <strong>XGT Server (TCP Port 2004)</strong> / 모니터링 PC = Client</td>
+          </tr>
+          <tr>
+            <td><strong>CPU / 프레임 헤더</strong></td>
+            <td>Company ID: <span class="mono">LSIS-XGT</span>, CPU Info: <span class="mono">0xA0</span> (XGK/XGB), Source: <span class="mono">0x33</span> (Client→Server)</td>
+          </tr>
+          <tr>
+            <td><strong>바이트 순서</strong></td>
+            <td><strong>Little-Endian</strong> (하위 바이트 먼저 전송, 16비트 부호 없는 정수 <span class="mono">UINT16</span>)</td>
+          </tr>
+          <tr>
+            <td><strong>폴링 주기</strong></td>
+            <td><span class="mono">500ms</span> (0.5초) 주기 읽기 (현장 점검용 단발 TX 요청 지원)</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- 2. 메모리 맵 & 데이터 스케일 -->
+    <section class="card">
+      <h2 class="card-title">2️⃣ PLC 메모리 맵 및 데이터 스케일 (총 22채널: CH-01 ~ CH-22)</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>구분</th>
+            <th>워드 주소</th>
+            <th>XGT 연속 바이트 주소</th>
+            <th>크기</th>
+            <th>값 정의 및 스케일</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>① 압력 데이터</strong><br /><span style="font-size:12px;color:var(--muted);">(PLC → PC 읽기)</span></td>
+            <td><span class="mono">%MW100 ~ %MW121</span></td>
+            <td><span class="mono">%MB200</span> 부터 연속</td>
+            <td>22 Words<br />(<strong>44 Bytes</strong>)</td>
+            <td>
+              <strong>원시 정수 = 실제 압력(bar) × 10</strong><br />
+              • 예: <span class="mono">148.0 bar</span> → 정수 <span class="mono">1480</span> (<span class="mono">0x05C8</span> → <span class="mono">C8 05</span>)<br />
+              • 예: <span class="mono">23.4 bar</span> → 정수 <span class="mono">234</span> (<span class="mono">0x00EA</span> → <span class="mono">EA 00</span>)
+            </td>
+          </tr>
+          <tr>
+            <td><strong>② 밸브 상태/제어</strong><br /><span style="font-size:12px;color:var(--muted);">(PC ↔ PLC 양방향)</span></td>
+            <td><span class="mono">%MW200 ~ %MW221</span></td>
+            <td><span class="mono">%MB400</span> 부터 연속</td>
+            <td>22 Words<br />(<strong>44 Bytes</strong>)</td>
+            <td>
+              • <span class="mono">0</span> = <strong>OPEN</strong> (열림)<br />
+              • <span class="mono">1</span> = <strong>SHUTOFF</strong> (차단)<br />
+              • 제어 쓰기 시 단일 워드 쓰기(<span class="mono">0x0058</span>, 타입 <span class="mono">0x0002</span>) 사용
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- 3. 실제 패킷 구조 -->
+    <section class="card">
+      <h2 class="card-title">3️⃣ 실제 송수신 패킷 구조 (압력 22워드 연속 읽기 기준)</h2>
+
+      <div class="hex-box">
+        <div class="hex-toolbar">
+          <span style="font-weight: 800; color: var(--cyan);">📤 PC → PLC 요청 패킷 (TX · 총 38 Bytes)</span>
+          <button type="button" class="copy-btn" data-copy="4C 53 49 53 2D 58 47 54 00 00 00 00 A0 33 01 00 12 00 00 00 54 00 14 00 00 00 01 00 06 00 25 4D 42 32 30 30 2C 00">TX HEX 복사</button>
+        </div>
+        <div>
+          <span class="hex-header" title="공통 헤더 20바이트">4C 53 49 53 2D 58 47 54 00 00 00 00 A0 33 01 00 12 00 00 00</span>
+          <span class="hex-body" title="압력 요청 커맨드 18바이트"> 54 00 14 00 00 00 01 00 06 00 25 4D 42 32 30 30 2C 00</span>
+        </div>
+        <div style="margin-top: 6px; font-size: 12px; color: var(--muted);">
+          * <span style="color:#93c5fd;">파란색 앞 20B</span>: XGT 공통 헤더 (Length <span class="mono">12 00</span> = 18B) &nbsp;|&nbsp;
+          <span style="color:#34d399;">초록색 뒤 18B</span>: 실제 압력 읽기 커맨드
+        </div>
+      </div>
+
+      <div class="byte-grid">
+        <div class="byte-item">
+          <div class="byte-code">54 00</div>
+          읽기 요청 명령어 (Command <span class="mono">0x0054</span>)
+        </div>
+        <div class="byte-item">
+          <div class="byte-code">14 00</div>
+          연속 바이트 읽기 타입 (<span class="mono">0x0014</span>)
+        </div>
+        <div class="byte-item">
+          <div class="byte-code">00 00 / 01 00</div>
+          예약(2B) / 블록 수 1개(2B)
+        </div>
+        <div class="byte-item">
+          <div class="byte-code">06 00 / 25 4D 42 32 30 30</div>
+          변수명 길이(6) / ASCII <span class="mono">"%MB200"</span>
+        </div>
+        <div class="byte-item">
+          <div class="byte-code">2C 00</div>
+          읽을 데이터 크기 = <strong>44 Bytes</strong> (22 Words)
+        </div>
+      </div>
+
+      <div class="hex-box" style="margin-top: 16px;">
+        <div class="hex-toolbar">
+          <span style="font-weight: 800; color: var(--emerald);">📥 기대하는 PLC → PC 응답 패킷 (RX · 총 76 Bytes)</span>
+        </div>
+        <div>
+          <span class="hex-header">4C 53 49 53 2D 58 47 54 00 00 [PLC Info 2B] A0 11 [InvokeID 2B] 38 00 00 00</span>
+          <span class="hex-body"> 55 00 14 00 00 00 00 00 01 00 2C 00 [CH01~CH22 데이터 44 Bytes]</span>
+        </div>
+        <div style="margin-top: 6px; font-size: 12px; color: var(--muted);">
+          * 헤더(20B, Length <span class="mono">38 00</span> = 56B) + 응답 본문(12B: <span class="mono">55 00</span> 응답, <span class="mono">14 00</span> 연속타입, 에러 <span class="mono">00 00</span>, 길이 <span class="mono">2C 00</span>) + <strong>데이터 44B</strong> = 총 <strong>76 Bytes</strong>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. 현장 확인 요청 사항 -->
+    <section class="card">
+      <h2 class="card-title">4️⃣ 광주 PLC 개발자분 확인 요청 사항 (중요)</h2>
+
+      <div class="alert alert-amber">
+        <strong>⚠️ 연속 읽기(<span class="mono">0x0014</span>, <span class="mono">%MB200</span>, 44 Bytes) 응답 크기 확인:</strong><br />
+        사전 테스트 중 <span class="mono">54 00 14 00 ... %MB200 2C 00</span>(44바이트 요청) 전송 시, 응답이 <strong>76 Bytes(<span class="mono">55 00 14 00 ... 2C 00</span> + 44B)</strong>가 아니라
+        <strong>34 Bytes(<span class="mono">55 00 02 00 ... 02 00</span> + 2B, 1워드만 응답)</strong>로 수신된 사례가 있었습니다.<br />
+        현장 PLC의 XGT 서버 설정에서 <strong><span class="mono">%MB200</span> 연속 읽기(44 Bytes) 요청에 대해 22워드 전체(44 Bytes)가 정상 응답</strong>되도록 확인 부탁드립니다.
+      </div>
+
+      <div class="alert alert-indigo">
+        <strong>💡 대안 프로토콜 (Modbus TCP 지원):</strong><br />
+        만약 XGT 연속 읽기 설정이 어렵거나 Modbus TCP 연동을 선호하시는 경우, 우리 모니터링 시스템은 <strong>Modbus TCP (TCP Port 502)</strong>도 즉시 전환 지원합니다.<br />
+        • Holding Register <span class="mono">0 ~ 21</span> : 22채널 압력 (원시값 = bar × 10)<br />
+        • Holding Register <span class="mono">100 ~ 121</span> : 22채널 밸브 상태/제어 (0 = OPEN, 1 = SHUTOFF)
+      </div>
+    </section>
+
+    <div class="footer">
+      ACSC 22CH 스마트 관제 시스템 · LS XGT 프로토콜 연동 규격서 (오프라인 HTML)
+    </div>
+  </div>
+
+  <script>
+    document.querySelectorAll(".copy-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const text = btn.getAttribute("data-copy") || "";
+        if (!text) return;
+        navigator.clipboard?.writeText(text).then(() => {
+          const orig = btn.textContent;
+          btn.textContent = "복사됨!";
+          setTimeout(() => {
+            btn.textContent = orig;
+          }, 1200);
+        });
+      });
+    });
+  </script>
+</body>
+</html>
