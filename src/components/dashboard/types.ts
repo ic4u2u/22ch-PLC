@@ -67,6 +67,9 @@ export interface ChannelData {
   dropRateBarPerSec: number;
   remainingText: string;
   remainingMinutesTotal: number;
+  isExternalCabinet?: boolean;
+  plcEmptyAlarm?: boolean;
+  supplySwitchOn?: boolean;
 }
 
 export interface BankConfig {
@@ -89,6 +92,9 @@ export interface BankConfig {
   standbyEmptyWarn?: boolean;
   standbyReady?: boolean;
   switchingRemainingSec?: number | null;
+  isExternalCabinet?: boolean;
+  supplySwitchOn?: boolean;
+  plcSupplySwitchAddr?: string | null;
 }
 
 /**

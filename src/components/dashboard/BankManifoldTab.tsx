@@ -32,6 +32,8 @@ interface BankManifoldTabProps {
     updates: Partial<BankConfig>,
     detail: string
   ) => void;
+  onToggleValve?: (channelId: number, nextValveState: number) => void;
+  onToggleSupplySwitch?: (bankNumber: number, nextOn: boolean) => void;
   onRequestPin: () => void;
 }
 
@@ -50,6 +52,8 @@ export default function BankManifoldTab({
   warnPressureEnabled = true,
   isUnlocked,
   onUpdateBank,
+  onToggleValve,
+  onToggleSupplySwitch,
   onRequestPin,
 }: BankManifoldTabProps) {
   const [zoneFilter, setZoneFilter] = useState<"ALL" | "CABINET" | "AUTO_CHANGE">(
@@ -103,6 +107,10 @@ export default function BankManifoldTab({
     const isDual = bank.mode === 2;
     const meta = getBankFacilityMeta(bank.bankNumber);
     const isCabinet = meta.zone === "CABINET";
+    const isExternalCabinet =
+      bank.isExternalCabinet ?? (bank.bankNumber >= 6 && bank.bankNumber <= 10);
+    const isSupplyOn = bank.supplySwitchOn ?? true;
+    const hasPlcEmptyAlarm = Boolean(chA?.plcEmptyAlarm || chB?.plcEmptyAlarm);
 
     return (
       <div
@@ -124,16 +132,28 @@ export default function BankManifoldTab({
             <span className="text-sm font-extrabold text-white whitespace-nowrap">
               {getDisplayGasName(bank, langMode)}
             </span>
+            {isExternalCabinet && (
+              <span className="rounded-md bg-slate-800 border border-slate-600 px-2 py-0.5 text-[10px] font-bold text-slate-300 whitespace-nowrap">
+                👁️ 외부캐비넷 감시전용
+              </span>
+            )}
           </div>
-          {bank.standbyEmptyWarn ? (
-            <span className="rounded-lg border border-amber-400 bg-amber-500/25 px-2 py-0.5 text-[11px] font-extrabold text-amber-200 animate-pulse whitespace-nowrap">
-              ⚠️ 예비 실린더 교체요망
-            </span>
-          ) : (
-            <span className="rounded-lg bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-300 whitespace-nowrap">
-              {bank.standbyReady ? "✅ 예비대기 완료" : "🔄 매니폴드 정상"}
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {hasPlcEmptyAlarm && (
+              <span className="rounded-lg border border-rose-500 bg-rose-500/25 px-2 py-0.5 text-[11px] font-extrabold text-rose-200 animate-pulse whitespace-nowrap">
+                🚨 PLC 소진경보
+              </span>
+            )}
+            {bank.standbyEmptyWarn ? (
+              <span className="rounded-lg border border-amber-400 bg-amber-500/25 px-2 py-0.5 text-[11px] font-extrabold text-amber-200 animate-pulse whitespace-nowrap">
+                ⚠️ 예비 실린더 교체요망
+              </span>
+            ) : (
+              <span className="rounded-lg bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-300 whitespace-nowrap">
+                {bank.standbyReady ? "✅ 예비대기 완료" : "🔄 매니폴드 정상"}
+              </span>
+            )}
+          </div>
         </div>
 
         {/* 좌우 A/B 실린더 + 중앙 공정공급 화살표 다이어그램 */}
@@ -180,21 +200,51 @@ export default function BankManifoldTab({
                   절체 지연 {bank.switchingRemainingSec}초
                 </div>
               )}
-            <button
-              type="button"
-              onClick={() => {
-                if (!isUnlocked) return onRequestPin();
-                const nextSide = isAActive ? "B" : "A";
-                onUpdateBank(
-                  bank.id,
-                  { activeSide: nextSide },
-                  `${meta.bankCode} 수동 공급 실린더 전환 (${bank.activeSide}실린더 → ${nextSide}실린더)`
-                );
-              }}
-              className="mt-2 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] font-bold text-slate-200 hover:bg-slate-700 whitespace-nowrap"
-            >
-              🔄 A/B 수동 절체
-            </button>
+            {isExternalCabinet ? (
+              <span className="mt-2 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-bold text-slate-400 whitespace-nowrap">
+                👁️ 감시전용 (제어불가)
+              </span>
+            ) : (
+              <div className="mt-2 flex flex-col gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!isUnlocked) return onRequestPin();
+                    const nextSide = isAActive ? "B" : "A";
+                    const nextOpenChId = nextSide === "A" ? bank.chA : bank.chB;
+                    if (onToggleValve) {
+                      onToggleValve(nextOpenChId, 0);
+                    } else {
+                      onUpdateBank(
+                        bank.id,
+                        { activeSide: nextSide },
+                        `${meta.bankCode} 수동 공급 실린더 전환 (${bank.activeSide}실린더 → ${nextSide}실린더)`
+                      );
+                    }
+                  }}
+                  className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] font-bold text-slate-200 hover:bg-slate-700 whitespace-nowrap"
+                >
+                  🔄 A/B 수동 절체
+                </button>
+                {onToggleSupplySwitch && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!isUnlocked) return onRequestPin();
+                      onToggleSupplySwitch(bank.bankNumber, !isSupplyOn);
+                    }}
+                    title={`PLC 가스공급스위치(${bank.plcSupplySwitchAddr || "M"}) ON:공급 / OFF:차단`}
+                    className={`rounded-lg border px-2 py-1 text-[10px] font-extrabold transition-all whitespace-nowrap ${
+                      isSupplyOn
+                        ? "border-emerald-500/60 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30"
+                        : "border-rose-500/60 bg-rose-500/20 text-rose-200 hover:bg-rose-500/30"
+                    }`}
+                  >
+                    {isSupplyOn ? "🟢 가스공급 ON" : "🔴 공급차단 OFF"}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* 우측 B실린더 [CH-짝수] */}

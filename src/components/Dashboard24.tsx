@@ -364,6 +364,9 @@ export default function Dashboard24() {
             } else if (msg.type === "VALVE_SWITCH_OK") {
               showToast(msg.payload?.message || "✅ 무중단 안전 절체가 완료되었습니다.");
               fetchAllLogs();
+            } else if (msg.type === "SUPPLY_SWITCH_OK") {
+              showToast(msg.payload?.message || "✅ 가스공급스위치 제어가 완료되었습니다.");
+              fetchAllLogs();
             } else if (msg.type === "REALTIME_TICK") {
               const { diagnostics: diag, towerLamp: lamp, channels: chs, banks: bks } = msg.payload;
               if (diag) setDiagnostics(diag);
@@ -714,6 +717,27 @@ export default function Dashboard24() {
   const faultCount = channels.filter((c) => c.status === "SENSOR_FAULT").length;
   const selectedChannel =
     channels.find((c) => c.id === selectedChannelId) || null;
+
+  // 가스공급스위치(M0002~M0020) 원격 ON(공급) / OFF(차단) 제어 핸들러
+  const handleToggleSupplySwitch = (bankNumber: number, nextOn: boolean) => {
+    if (wsConnected) {
+      sendWsCommand("SET_SUPPLY_SWITCH", {
+        bankNumber,
+        on: nextOn,
+      });
+      return;
+    }
+    setBanks((prev) =>
+      prev.map((b) =>
+        b.bankNumber === bankNumber ? { ...b, supplySwitchOn: nextOn } : b
+      )
+    );
+    showToast(
+      `🧪 BANK-${String(bankNumber).padStart(2, "0")} 가스공급스위치 → ${
+        nextOn ? "ON (공급)" : "OFF (차단)"
+      } (데모 시뮬레이션)`
+    );
+  };
 
   // 안전 인터록 기반 A ⇄ B 무중단 순차 절체(Make-Before-Break) 밸브 제어 핸들러
   const handleToggleValve = (channelId: number, nextValveState: number) => {
@@ -1117,6 +1141,8 @@ export default function Dashboard24() {
                 warnPressureEnabled={warnPressureEnabled}
                 isUnlocked={isUnlocked}
                 onRequestPin={() => setPinModalOpen(true)}
+                onToggleValve={handleToggleValve}
+                onToggleSupplySwitch={handleToggleSupplySwitch}
                 onUpdateBank={(bankId, updates, detail) => {
                   setBanks((prev) =>
                     prev.map((b) => (b.id === bankId ? { ...b, ...updates } : b))

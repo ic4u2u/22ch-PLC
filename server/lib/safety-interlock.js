@@ -7,6 +7,7 @@
  */
 
 const { CHANNEL_COUNT, getSetting, setSetting, logAudit } = require("./db");
+const { getPlcMetaByUiChannel } = require("./plc-address-map");
 
 // 동일 뱅크 동시 중복 절체 명령 방지 락
 const bankSwitchingLocks = new Set();
@@ -29,6 +30,14 @@ async function executeSafeValveSwitch({
 }) {
   if (!Number.isInteger(channelId) || channelId < 1 || channelId > CHANNEL_COUNT) {
     return { ok: false, message: "⛔ 유효하지 않은 채널 번호입니다." };
+  }
+
+  const plcMeta = getPlcMetaByUiChannel(channelId - 1);
+  if (plcMeta && plcMeta.isExternalCabinet) {
+    return {
+      ok: false,
+      message: `👁️ CH-${String(channelId).padStart(2, "0")} (${plcMeta.gasCode})은 외부캐비넷 감시 전용 라인이므로 원격 밸브 제어를 지원하지 않습니다.`,
+    };
   }
 
   // [인터록 1] PLC 통신 두절 시 원격 밸브 제어 차단

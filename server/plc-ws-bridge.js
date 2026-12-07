@@ -19,6 +19,7 @@ const {
   mapDWordsToUiPressures,
   mapPlcBitsToUiStates,
   getPlcMetaByUiChannel,
+  getPlcBankMetaByUiBank,
 } = require("./lib/plc-address-map");
 const { usbTowerLamp } = require("./usb-tower-lamp");
 const { db, DB_PATH, CHANNEL_COUNT, getSetting, setSetting, logAudit } = require("./lib/db");
@@ -60,6 +61,8 @@ const runtimeState = {
   lastError: null,
   rawPressures: Array(CHANNEL_COUNT).fill(1200),
   rawValves: Array(CHANNEL_COUNT).fill(0),
+  emptyAlarms: Array(CHANNEL_COUNT).fill(false),
+  supplySwitches: Array(CHANNEL_COUNT).fill(true),
   channels: [],
   banks: [],
   recentAlerts: [],
@@ -243,6 +246,59 @@ async function writePlcValve(channelIndex0to23, value0or1, reason = "원격 제�
     console.warn(`[BRIDGE] PLC 밸브 쓰기 실패 (${reason}):`, err.message);
     runtimeState.rawValves[channelIndex0to23] = cleanVal;
   }
+}
+
+async function writePlcSupplySwitch(uiBankNumber, nextOn) {
+  const bankMeta = getPlcBankMetaByUiBank(uiBankNumber);
+  if (!bankMeta || bankMeta.isExternalCabinet || bankMeta.supplySwitchBit === null) {
+    throw new Error(`BANK-${String(uiBankNumber).padStart(2, "0")}은 외부캐비넷 감시 전용이므로 가스공급스위치가 없습니다.`);
+  }
+  const bitVal = nextOn ? 1 : 0;
+  await ensurePlcConnected();
+  if (PLC_PROTOCOL === "XGT") {
+    if (PLC_XGT_ADDR_MODE === "FIELD_MAP") {
+      await xgtClient.writeSingleBit(`%MX${bankMeta.supplySwitchBit}`, bitVal);
+    } else {
+      await xgtClient.writeSingleWord(300 + (uiBankNumber - 1), bitVal);
+    }
+  }
+  const idxA = (uiBankNumber - 1) * 2;
+  const idxB = idxA + 1;
+  runtimeState.supplySwitches[idxA] = Boolean(nextOn);
+  runtimeState.supplySwitches[idxB] = Boolean(nextOn);
+  return bankMeta;
+}
+
+function enrichChannelsWithPlcMeta(channels) {
+  return channels.map((ch, idx) => {
+    const meta = getPlcMetaByUiChannel(idx);
+    return {
+      ...ch,
+      isExternalCabinet: meta ? Boolean(meta.isExternalCabinet) : false,
+      plcEmptyAlarm: Boolean(runtimeState.emptyAlarms[idx]),
+      supplySwitchOn:
+        meta && !meta.isExternalCabinet
+          ? Boolean(runtimeState.supplySwitches[idx] ?? true)
+          : undefined,
+    };
+  });
+}
+
+function enrichBanksWithPlcMeta(banks) {
+  return banks.map((b, idx) => {
+    const bankNum = b.bankNumber || idx + 1;
+    const bankMeta = getPlcBankMetaByUiBank(bankNum);
+    const chAIdx = (bankNum - 1) * 2;
+    return {
+      ...b,
+      isExternalCabinet: bankMeta ? Boolean(bankMeta.isExternalCabinet) : false,
+      supplySwitchOn:
+        bankMeta && !bankMeta.isExternalCabinet
+          ? Boolean(runtimeState.supplySwitches[chAIdx] ?? true)
+          : undefined,
+      plcSupplySwitchAddr: bankMeta?.supplySwitchAddr || null,
+    };
+  });
 }
 
 function getNetworkDiagnostics() {
@@ -568,6 +624,7 @@ wss.on("connection", (ws, req) => {
   // 관리자 세션 토큰 필수 검증 명령 목록
   const PROTECTED_COMMANDS = new Set([
     "SET_VALVE",
+    "SET_SUPPLY_SWITCH",
     "UPDATE_CHANNEL_CONFIG",
     "UPDATE_BANK_CONFIG",
     "UPDATE_CONTROLLER_CONFIG",
@@ -639,6 +696,43 @@ wss.on("connection", (ws, req) => {
           type: "VALVE_SWITCH_OK",
           payload: switchRes,
         });
+      } else if (type === "SET_SUPPLY_SWITCH") {
+        const bankNum = Number(payload.bankNumber);
+        const nextOn = Boolean(payload.on);
+        if (!Number.isInteger(bankNum) || bankNum < 1 || bankNum > 11) return;
+        if (!runtimeState.plcConnected) {
+          if (ws.readyState === 1) {
+            ws.send(
+              JSON.stringify({
+                type: "SAFETY_INTERLOCK",
+                payload: {
+                  ok: false,
+                  message: "🚨 현장 PLC 통신이 연결되지 않아 가스공급스위치를 제어할 수 없습니다.",
+                },
+              })
+            );
+          }
+          return;
+        }
+        try {
+          const bankMeta = await writePlcSupplySwitch(bankNum, nextOn);
+          const bankId = `BANK-${String(bankNum).padStart(2, "0")}`;
+          const msgText = `${bankId} (${bankMeta.gasCode}) 가스공급스위치(${bankMeta.supplySwitchAddr}) → ${nextOn ? "ON (공급)" : "OFF (차단)"} 제어 완료`;
+          logAudit(actorTag, "SUPPLY_SWITCH_CONTROL", bankId, msgText);
+          broadcast({
+            type: "SUPPLY_SWITCH_OK",
+            payload: { ok: true, bankId, bankNumber: bankNum, on: nextOn, message: `✅ ${msgText}` },
+          });
+        } catch (err) {
+          if (ws.readyState === 1) {
+            ws.send(
+              JSON.stringify({
+                type: "SAFETY_INTERLOCK",
+                payload: { ok: false, message: `⛔ 가스공급스위치 제어 실패: ${err.message}` },
+              })
+            );
+          }
+        }
       } else if (type === "UPDATE_CHANNEL_CONFIG") {
         const chId = Number(payload.id);
         if (!isValidChannelId(chId)) return;
@@ -814,7 +908,7 @@ setInterval(async () => {
   if (runtimeState.pollingPaused) return;
   pollTick += 1;
   try {
-    const { pressures, valves, latencyMs } = await readPlcRegisters();
+    const { pressures, valves, emptyAlarms, supplySwitches, latencyMs } = await readPlcRegisters();
     const wasLost = commLostAlerted;
     consecutivePollFailures = 0;
     commLostAlerted = false;
@@ -827,6 +921,8 @@ setInterval(async () => {
     runtimeState.lastError = null;
     runtimeState.rawPressures = pressures;
     runtimeState.rawValves = valves;
+    if (Array.isArray(emptyAlarms)) runtimeState.emptyAlarms = emptyAlarms;
+    if (Array.isArray(supplySwitches)) runtimeState.supplySwitches = supplySwitches;
 
     if (wasLost) {
       logAudit("SYSTEM", "PLC_COMM_RESTORED", "PLC-LAN", "현장 PLC 제어반 이더넷 통신 정상 복구됨");
@@ -858,21 +954,25 @@ setInterval(async () => {
   const channelConfigs = getSetting("channel_configs", []);
   const bankConfigs = getSetting("bank_configs", []);
 
-  const evaluatedChannels = evaluateChannels(
-    runtimeState.rawPressures,
-    runtimeState.rawValves,
-    channelConfigs
+  const evaluatedChannels = enrichChannelsWithPlcMeta(
+    evaluateChannels(
+      runtimeState.rawPressures,
+      runtimeState.rawValves,
+      channelConfigs
+    )
   );
 
   // [Fail-Safe] PLC 통신이 살아 있을 때만 자동 절체 엔진 구동 (통신 끊김 중 오절체 원천 차단)
-  const evaluatedBanks = runtimeState.plcConnected
-    ? await evaluateBanksAndSwitch(
-        bankConfigs,
-        evaluatedChannels,
-        writePlcValve,
-        pushAlert
-      )
-    : bankConfigs;
+  const evaluatedBanks = enrichBanksWithPlcMeta(
+    runtimeState.plcConnected
+      ? await evaluateBanksAndSwitch(
+          bankConfigs,
+          evaluatedChannels,
+          writePlcValve,
+          pushAlert
+        )
+      : bankConfigs
+  );
 
   runtimeState.channels = evaluatedChannels;
   runtimeState.banks = evaluatedBanks;
