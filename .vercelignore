@@ -4,3 +4,5 @@ logs/
 *.db-shm
 *.db-wal
 *.pdf
+*.zip
+portable-node/
