@@ -131,7 +131,8 @@ export default function Dashboard24() {
   const [historyLogs, setHistoryLogs] =
     useState<HistoryLogItem[]>(INITIAL_HISTORY_LOGS);
   const [wsConnected, setWsConnected] = useState(false);
-  const [virtualDataEnabled, setVirtualDataEnabled] = useState(true);
+  // 처음 실행/부팅/재시작 시 가상 데이터는 무조건 OFF로 초기화
+  const [virtualDataEnabled, setVirtualDataEnabled] = useState(false);
   const [controllerConfigs, setControllerConfigs] = useState<
     Record<string, ControllerParamValues>
   >({});
@@ -194,20 +195,21 @@ export default function Dashboard24() {
           setControllerConfigs(parsed);
         }
       }
-      const saved = window.localStorage.getItem("acsc_virtual_data_enabled");
-      if (saved === "false") {
-        setVirtualDataEnabled(false);
-        setChannels((prev) =>
-          prev.map((c) => ({
-            ...c,
-            rawBar: 0,
-            pressureBar: 0,
-            status: "SHUTOFF",
-            faultReason: null,
-            remainingText: "가상데이터 OFF · 실측대기",
-          }))
-        );
-      }
+      // 처음 실행/부팅/새로고침 시에는 이전에 ON을 켰더라도 무조건 가상 데이터 OFF로 초기화
+      try {
+        window.localStorage.setItem("acsc_virtual_data_enabled", "false");
+      } catch {}
+      setVirtualDataEnabled(false);
+      setChannels((prev) =>
+        prev.map((c) => ({
+          ...c,
+          rawBar: 0,
+          pressureBar: 0,
+          status: "SHUTOFF",
+          faultReason: null,
+          remainingText: "가상데이터 OFF · 실측대기",
+        }))
+      );
     } catch {}
   }, []);
 
@@ -217,9 +219,9 @@ export default function Dashboard24() {
       try {
         window.localStorage.setItem("acsc_virtual_data_enabled", String(next));
       } catch {}
-      if (!wsConnected) {
-        if (!next) {
-          trendMapRef.current = {};
+      if (!next) {
+        trendMapRef.current = {};
+        if (!wsConnected) {
           setChannels((curr) =>
             curr.map((c) => ({
               ...c,
@@ -230,11 +232,13 @@ export default function Dashboard24() {
               remainingText: "가상데이터 OFF · 실측대기",
             }))
           );
-          showToast("🚫 가상 데이터 OFF — 이제 가상 수치 변경 없이 실제 PLC 수신만 대기합니다.");
-        } else {
-          setChannels(INITIAL_CHANNELS);
-          showToast("🧪 가상 데이터 ON — 데모 시뮬레이션이 다시 시작됩니다.");
         }
+        showToast("🚫 가상 데이터 OFF — 이제 가상 수치 없이 실제 PLC 수신만 대기합니다.");
+      } else {
+        if (!wsConnected) {
+          setChannels(INITIAL_CHANNELS);
+        }
+        showToast("🧪 가상 데이터 ON — 데모 시뮬레이션 모드가 켜졌습니다.");
       }
       return next;
     });

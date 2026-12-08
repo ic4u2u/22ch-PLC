@@ -90,7 +90,7 @@ export default function HeaderBar({
   dangerCount,
   faultCount,
   wsConnected = false,
-  virtualDataEnabled = true,
+  virtualDataEnabled = false,
   onToggleVirtualData,
 }: HeaderBarProps) {
   const formatRemain = (sec: number) => {
@@ -145,11 +145,11 @@ export default function HeaderBar({
                   </span>
                 );
               })()}
-              {!wsConnected && onToggleVirtualData && (
+              {onToggleVirtualData && (
                 <button
                   type="button"
                   onClick={onToggleVirtualData}
-                  title="브릿지/PLC 미연결 시 가상 시뮬레이션 데이터 출력 여부를 전환합니다"
+                  title="가상 시뮬레이션 데이터 출력 여부를 전환합니다 (초기값 OFF)"
                   className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-extrabold transition-all whitespace-nowrap ${
                     virtualDataEnabled
                       ? "border-amber-400/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25"

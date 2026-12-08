@@ -42,7 +42,7 @@ const DEFAULT_XGT_TX_HEX =
 export default function PlcDumpTab({
   channels,
   wsConnected = false,
-  virtualDataEnabled = true,
+  virtualDataEnabled = false,
   onToggleVirtualData,
 }: PlcDumpTabProps) {
   const [dump, setDump] = useState<PlcDumpResponse | null>(null);
@@ -303,13 +303,15 @@ export default function PlcDumpTab({
       : []
     : dump && dump.packetLogs && dump.packetLogs.length > 0
       ? dump.packetLogs
-      : !virtualDataEnabled
-        ? demoRxPacket && demoRxPacket.rxBytes === 0
-          ? [demoRxPacket]
-          : [fallbackPacket]
-        : demoRxPacket
-          ? [demoRxPacket]
-          : [fallbackPacket];
+      : bridgeAvailable
+        ? []
+        : !virtualDataEnabled
+          ? demoRxPacket && demoRxPacket.rxBytes === 0
+            ? [demoRxPacket]
+            : [fallbackPacket]
+          : demoRxPacket
+            ? [demoRxPacket]
+            : [fallbackPacket];
   const latestPkt: PacketLogItem = packetLogs[0] || {
     timestamp: "-",
     protocol: dump?.protocol || "XGT",
@@ -384,7 +386,7 @@ export default function PlcDumpTab({
               ? "⏸️ 0.5초 자동수신 중 (일시정지)"
               : "▶️ 일시정지됨 (단발 TX만 가능 · 클릭 시 재개)"}
           </button>
-          {!wsConnected && onToggleVirtualData && (
+          {onToggleVirtualData && (
             <button
               type="button"
               onClick={onToggleVirtualData}
