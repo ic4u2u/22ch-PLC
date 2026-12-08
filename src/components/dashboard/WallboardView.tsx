@@ -61,6 +61,7 @@ interface WallboardViewProps {
   onToggleValve?: (channelId: number, nextValveState: number) => void;
   onSelectChannel?: (ch: ChannelData) => void;
   onRequestPin?: () => void;
+  onRequestPinForBasicView?: (onSuccess: () => void) => void;
   onExitWallboard?: () => void;
 }
 
@@ -78,9 +79,11 @@ export default function WallboardView({
   onToggleValve,
   onSelectChannel,
   onRequestPin,
+  onRequestPinForBasicView,
   onExitWallboard,
 }: WallboardViewProps) {
-  const [viewMode, setViewMode] = useState<WallboardMode>("LARGE_CYLINDER");
+  // PC 부팅 후 최초 실행 시 초기 화면은 항상 간편모니터링(SIMPLE_MONITOR) 고정
+  const [viewMode, setViewMode] = useState<WallboardMode>("SIMPLE_MONITOR");
   const [selectedBankNums, setSelectedBankNums] = useState<number[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [rollingSec, setRollingSec] = useState<number>(8);
@@ -95,11 +98,9 @@ export default function WallboardView({
 
   const unitLabel = getUnitLabel(unit);
 
-  // 저장된 모니터 뷰 설정 및 선택 가스 불러오기 (v2.0 기본값: LARGE_CYLINDER)
+  // 저장된 모니터 설정 불러오기 (초기 화면은 항상 SIMPLE_MONITOR 고정이므로 뷰모드는 복원하지 않음)
   useEffect(() => {
     try {
-      const savedMode = localStorage.getItem("acsc_wb_mode_v2") as WallboardMode;
-      if (savedMode) setViewMode(savedMode);
       const savedBanks = localStorage.getItem("acsc_wb_selected_banks");
       if (savedBanks) {
         const parsed = JSON.parse(savedBanks);
@@ -259,7 +260,17 @@ export default function WallboardView({
           warnPressureEnabled={warnPressureEnabled}
           isFullscreen={isFullscreen}
           onToggleFullscreen={toggleFullscreen}
-          onExitSimpleView={() => updateMode("LARGE_CYLINDER")}
+          onExitSimpleView={() => {
+            if (isUnlocked) {
+              updateMode("LARGE_CYLINDER");
+              return;
+            }
+            if (onRequestPinForBasicView) {
+              onRequestPinForBasicView(() => updateMode("LARGE_CYLINDER"));
+            } else {
+              updateMode("LARGE_CYLINDER");
+            }
+          }}
           onSelectChannel={onSelectChannel}
         />
       ) : (

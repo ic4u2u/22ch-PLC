@@ -84,8 +84,9 @@ export default function Dashboard24() {
   const preSwitchAlertRef = useRef(true);
   const preSwitchNotifiedRef = useRef<Record<string, boolean>>({});
 
-  // 서버 서명 토큰 기반 관리자 잠금 상태 (평문 PIN 클라이언트 보유 금지, 해제 시 300초 카운트다운)
+  // 서버 서명 토큰 기반 관리자 잠금 상태 (해제 시 300초 카운트다운, 해제 시 관제시스템/기본뷰 선택 가능)
   const authTokenRef = useRef<string>("");
+  const pendingPinActionRef = useRef<(() => void) | null>(null);
   const [isDefaultPin, setIsDefaultPin] = useState(false);
   const [isUnlocked, setIsUnlocked] = useState(false);
   const [unlockRemainSec, setUnlockRemainSec] = useState(0);
@@ -865,7 +866,16 @@ export default function Dashboard24() {
               sendWsCommand("UPDATE_FLOORPLAN", payload);
             }}
             onSelectChannel={(ch) => setSelectedChannelId(ch.id)}
-            onRequestPin={() => setPinModalOpen(true)}
+            onRequestPin={() => {
+              pendingPinActionRef.current = null;
+              setPinModalTab("UNLOCK");
+              setPinModalOpen(true);
+            }}
+            onRequestPinForBasicView={(onSuccess) => {
+              pendingPinActionRef.current = onSuccess;
+              setPinModalTab("UNLOCK");
+              setPinModalOpen(true);
+            }}
             onToggleValve={handleToggleValve}
             onExitWallboard={() => setIsStandaloneWallboard(false)}
           />
@@ -977,11 +987,13 @@ export default function Dashboard24() {
                 }
                 showToast("🔒 관리자 잠금이 활성화되었으며 서버 세션이 즉시 폐기되었습니다.");
               } else {
+                pendingPinActionRef.current = null;
                 setPinModalTab("UNLOCK");
                 setPinModalOpen(true);
               }
             }}
             onOpenPinChange={() => {
+              pendingPinActionRef.current = null;
               setPinModalTab("CHANGE");
               setPinModalOpen(true);
             }}
@@ -1074,15 +1086,28 @@ export default function Dashboard24() {
                 <button
                   type="button"
                   onClick={() => {
+                    if (!isUnlocked) {
+                      pendingPinActionRef.current = () => {
+                        setActiveTab("MANIFOLD");
+                      };
+                      setPinModalTab("UNLOCK");
+                      setPinModalOpen(true);
+                      return;
+                    }
                     if (activeTab === "WALLBOARD") setActiveTab("MANIFOLD");
                   }}
+                  title={
+                    isUnlocked
+                      ? "관제(제어·시험) 시스템으로 전환"
+                      : "관리자 PIN 잠금 해제 시 선택 가능합니다"
+                  }
                   className={`min-h-[46px] flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm sm:text-base font-black transition-all ${
                     activeTab !== "WALLBOARD"
                       ? "bg-gradient-to-r from-amber-500 to-orange-600 text-slate-950 shadow-lg shadow-amber-500/25 ring-1 ring-amber-200/70"
                       : "border border-slate-800 bg-slate-950 text-slate-300 hover:bg-slate-800"
                   }`}
                 >
-                  <span>🎛️ 관제(제어·시험) 시스템</span>
+                  <span>{isUnlocked ? "🎛️ 관제(제어·시험) 시스템" : "🔒 관제(제어·시험) 시스템"}</span>
                   <span className="hidden md:inline rounded-md bg-black/20 px-2 py-0.5 text-[11px] font-bold">
                     자동절체 제어 · 상세 그리드 · 기밀시험 · 이력
                   </span>
@@ -1127,7 +1152,11 @@ export default function Dashboard24() {
                 warnPressureEnabled={warnPressureEnabled}
                 isUnlocked={isUnlocked}
                 onSelectChannel={(ch) => setSelectedChannelId(ch.id)}
-                onRequestPin={() => setPinModalOpen(true)}
+                onRequestPin={() => {
+                  pendingPinActionRef.current = null;
+                  setPinModalTab("UNLOCK");
+                  setPinModalOpen(true);
+                }}
                 onToggleValve={handleToggleValve}
               />
             )}
@@ -1376,7 +1405,16 @@ export default function Dashboard24() {
                   sendWsCommand("UPDATE_FLOORPLAN", payload);
                 }}
                 onSelectChannel={(ch) => setSelectedChannelId(ch.id)}
-                onRequestPin={() => setPinModalOpen(true)}
+                onRequestPin={() => {
+                  pendingPinActionRef.current = null;
+                  setPinModalTab("UNLOCK");
+                  setPinModalOpen(true);
+                }}
+                onRequestPinForBasicView={(onSuccess) => {
+                  pendingPinActionRef.current = onSuccess;
+                  setPinModalTab("UNLOCK");
+                  setPinModalOpen(true);
+                }}
                 onToggleValve={handleToggleValve}
               />
             )}
@@ -1490,13 +1528,21 @@ export default function Dashboard24() {
         initialTab={pinModalTab}
         wsConnected={wsConnected}
         isDefaultPin={isDefaultPin}
-        onClose={() => setPinModalOpen(false)}
+        onClose={() => {
+          pendingPinActionRef.current = null;
+          setPinModalOpen(false);
+        }}
         onSuccessUnlock={({ token, expiresInSec, isDefaultPin: defFlag }) => {
           authTokenRef.current = token;
           setIsDefaultPin(defFlag);
           setIsUnlocked(true);
           setUnlockRemainSec(expiresInSec);
           setTimeout(fetchAllLogs, 300);
+          if (pendingPinActionRef.current) {
+            const cb = pendingPinActionRef.current;
+            pendingPinActionRef.current = null;
+            cb();
+          }
           showToast("🔓 서버 관리자 인증 완료! 5분(300초) 동안 보안 세션이 활성화됩니다.");
         }}
         onPinChanged={({ token, expiresInSec, isDefaultPin: defFlag }) => {
