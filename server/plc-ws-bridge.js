@@ -126,7 +126,7 @@ function buildModbusReadDump(startAddr, count, words) {
   }
 
   return {
-    timestamp: new Date().toISOString().replace("T", " ").slice(0, 23),
+    timestamp: new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().replace("T", " ").slice(0, 23),
     protocol: "MODBUS",
     op: `FC03 HoldingReg ${startAddr}~${startAddr + count - 1} (${count}W)`,
     txHex: toHexSpaced(tx),

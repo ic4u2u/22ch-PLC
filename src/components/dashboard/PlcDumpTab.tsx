@@ -39,6 +39,18 @@ interface PlcDumpTabProps {
 const DEFAULT_XGT_TX_HEX =
   "4C 53 49 53 2D 58 47 54 00 00 00 00 A0 33 01 00 12 00 00 00 54 00 14 00 00 00 01 00 06 00 25 4D 42 32 30 30 2C 00";
 
+// 현장 PLC(D100~D121) -> 화면 Word1~22(UI 1~11뱅크) 매핑 주소
+const UI_FIELD_D_ADDRS = [
+  100, 101, 102, 103, 104, 105, 106, 107, 108, 109,
+  112, 113, 114, 115, 116, 117, 118, 119, 120, 121,
+  110, 111,
+];
+
+function formatKstTimestamp() {
+  const kst = new Date(Date.now() + 9 * 60 * 60 * 1000);
+  return kst.toISOString().replace("T", " ").slice(0, 23);
+}
+
 export default function PlcDumpTab({
   channels,
   wsConnected = false,
@@ -115,7 +127,7 @@ export default function PlcDumpTab({
         : DEFAULT_XGT_TX_HEX;
       const txBytes = isModbus ? 12 : 38;
       return {
-        timestamp: new Date().toISOString().replace("T", " ").slice(0, 23),
+        timestamp: formatKstTimestamp(),
         protocol: protocolName,
         op: "READ %MW100~%MW121 (22W / 44B)",
         txHex,
@@ -163,7 +175,7 @@ export default function PlcDumpTab({
             return `${lo} ${hi}`;
           }).join(" ");
           setDemoRxPacket({
-            timestamp: new Date().toISOString().replace("T", " ").slice(0, 23),
+            timestamp: formatKstTimestamp(),
             protocol: "XGT (가상 시뮬레이션)",
             op: "READ %MW100~%MW121 (22W / 44B)",
             txHex: DEFAULT_XGT_TX_HEX,
@@ -174,7 +186,7 @@ export default function PlcDumpTab({
           });
         } else {
           setDemoRxPacket({
-            timestamp: new Date().toISOString().replace("T", " ").slice(0, 23),
+            timestamp: formatKstTimestamp(),
             protocol: "XGT (브릿지 미연결)",
             op: "READ %MW100~%MW121 (22W / 44B)",
             txHex: DEFAULT_XGT_TX_HEX,
@@ -218,30 +230,41 @@ export default function PlcDumpTab({
     (!bridgeAvailable && !virtualDataEnabled);
 
   const words = useMemo(() => {
+    const isModbus = (dump?.protocol || "").toUpperCase().includes("MODBUS");
     if (isBufferCleared) {
-      return Array.from({ length: 22 }, (_, i) => ({
-        wordNo: i + 1,
-        mwAddr: `%MW${100 + i}`,
-        modbusOffset: i,
-        raw: null as number | null,
-        bar: "--.-",
-        hex: "----",
-        valve: null as number | null,
-        gasName: channels[i]?.gasName || `CH${String(i + 1).padStart(2, "0")}`,
-      }));
+      return Array.from({ length: 22 }, (_, i) => {
+        const isExternal = Boolean(channels[i]?.isExternalCabinet) || (i >= 10 && i <= 19);
+        const dAddr = `D${UI_FIELD_D_ADDRS[i] ?? 100 + i}`;
+        return {
+          wordNo: i + 1,
+          mwAddr: isModbus ? `%MW${100 + i}` : dAddr,
+          dAddr,
+          modbusOffset: i,
+          raw: null as number | null,
+          bar: "--.-",
+          hex: "----",
+          valve: null as number | null,
+          isExternal,
+          gasName: channels[i]?.gasName || `CH${String(i + 1).padStart(2, "0")}`,
+        };
+      });
     }
     if (dump && dump.rawPressures && dump.rawPressures.length > 0) {
       return Array.from({ length: 22 }, (_, i) => {
         const raw = Number(dump.rawPressures[i] ?? 0);
-        const valve = Number(dump.rawValves?.[i] ?? 0);
+        const isExternal = Boolean(channels[i]?.isExternalCabinet) || (i >= 10 && i <= 19);
+        const valve = isExternal ? null : Number(dump.rawValves?.[i] ?? 0);
+        const dAddr = `D${UI_FIELD_D_ADDRS[i] ?? 100 + i}`;
         return {
           wordNo: i + 1,
-          mwAddr: `%MW${100 + i}`,
+          mwAddr: isModbus ? `%MW${100 + i}` : dAddr,
+          dAddr,
           modbusOffset: i,
           raw,
           bar: (raw / 10).toFixed(1),
           hex: `0x${(raw & 0xffff).toString(16).toUpperCase().padStart(4, "0")}`,
           valve,
+          isExternal,
           gasName: channels[i]?.gasName || `CH${String(i + 1).padStart(2, "0")}`,
         };
       });
@@ -249,15 +272,19 @@ export default function PlcDumpTab({
     return Array.from({ length: 22 }, (_, i) => {
       const ch = channels[i];
       const raw = ch ? Math.round(ch.pressureBar * 10) : 0;
-      const valve = ch?.valveState ?? 0;
+      const isExternal = Boolean(ch?.isExternalCabinet) || (i >= 10 && i <= 19);
+      const valve = isExternal ? null : (ch?.valveState ?? 0);
+      const dAddr = `D${UI_FIELD_D_ADDRS[i] ?? 100 + i}`;
       return {
         wordNo: i + 1,
-        mwAddr: `%MW${100 + i}`,
+        mwAddr: isModbus ? `%MW${100 + i}` : dAddr,
+        dAddr,
         modbusOffset: i,
         raw,
         bar: (raw / 10).toFixed(1),
         hex: `0x${(raw & 0xffff).toString(16).toUpperCase().padStart(4, "0")}`,
         valve,
+        isExternal,
         gasName: ch?.gasName || `CH${String(i + 1).padStart(2, "0")}`,
       };
     });
@@ -266,7 +293,7 @@ export default function PlcDumpTab({
   const fallbackPacket: PacketLogItem = useMemo(() => {
     if (!virtualDataEnabled) {
       return {
-        timestamp: new Date().toISOString().replace("T", " ").slice(0, 23),
+        timestamp: formatKstTimestamp(),
         protocol: "XGT (브릿지 미연결)",
         op: "READ %MW100~%MW121 (22W / 44B)",
         txHex: DEFAULT_XGT_TX_HEX,
@@ -286,7 +313,7 @@ export default function PlcDumpTab({
       .join(" ");
     const rx = `4C 53 49 53 2D 58 47 54 00 00 00 00 A0 11 01 00 38 00 00 00 55 00 14 00 00 00 00 00 01 00 2C 00 ${dataHex}`;
     return {
-      timestamp: new Date().toISOString().replace("T", " ").slice(0, 23),
+      timestamp: formatKstTimestamp(),
       protocol: "XGT (가상 시뮬레이션)",
       op: "READ %MW100~%MW121 (22W / 44B)",
       txHex: DEFAULT_XGT_TX_HEX,
@@ -325,11 +352,16 @@ export default function PlcDumpTab({
 
   const handleCopyDump = () => {
     const wordLines = words
-      .map((w) =>
-        w.raw === null
-          ? `Word${w.wordNo} (${w.mwAddr}) = --.- bar (클리어됨 / RX 대기)`
-          : `Word${w.wordNo} (${w.mwAddr}) = ${w.bar} bar (원시값: ${w.raw}, 밸브: ${w.valve === 0 ? "OPEN" : "SHUTOFF"})`
-      )
+      .map((w) => {
+        const valveLabel = w.isExternal
+          ? "감시전용"
+          : w.valve === 0
+            ? "OPEN"
+            : "SHUTOFF";
+        return w.raw === null
+          ? `Word${w.wordNo} (${w.mwAddr} · ${w.gasName}) = --.- bar (클리어됨 / RX 대기)`
+          : `Word${w.wordNo} (${w.mwAddr} · ${w.gasName}) = ${w.bar} bar (원시값: ${w.raw}, 밸브: ${valveLabel})`;
+      })
       .join("\n");
     const summary = [
       `[ACSC 22CH PLC 통신 덤프] ${latestPkt.timestamp}`,
@@ -505,37 +537,63 @@ export default function PlcDumpTab({
         </div>
 
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
-          {words.map((w) => (
-            <div
-              key={w.wordNo}
-              className="rounded-xl border border-slate-800 bg-slate-900/90 p-2.5"
-            >
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="font-extrabold text-cyan-300">Word {w.wordNo}</span>
-                <span className="font-mono text-slate-400">{w.mwAddr}</span>
+          {words.map((w) => {
+            const isNegative = w.raw !== null && w.raw < 0;
+            return (
+              <div
+                key={w.wordNo}
+                className={`rounded-xl border p-2.5 ${
+                  isNegative
+                    ? "border-rose-500/50 bg-rose-950/25"
+                    : "border-slate-800 bg-slate-900/90"
+                }`}
+              >
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-extrabold text-cyan-300">Word {w.wordNo}</span>
+                  <span className="font-mono text-slate-400">{w.mwAddr}</span>
+                </div>
+                <div className="mt-1 flex items-baseline justify-between gap-1">
+                  <div
+                    className={`font-mono text-lg font-black ${
+                      isNegative ? "text-rose-400" : "text-white"
+                    }`}
+                  >
+                    {w.bar} <span className="text-xs font-bold text-slate-400">bar</span>
+                  </div>
+                  {isNegative && (
+                    <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[9px] font-extrabold text-rose-300">
+                      단선/미연결
+                    </span>
+                  )}
+                </div>
+                <div className="mt-0.5 flex items-center justify-between font-mono text-[10px] text-slate-400">
+                  <span>{w.raw === null ? "원시: - (----)" : `원시: ${w.raw} (${w.hex})`}</span>
+                  <span
+                    className={
+                      w.isExternal
+                        ? "text-slate-400"
+                        : w.valve === null
+                          ? "text-slate-500"
+                          : w.valve === 0
+                            ? "text-emerald-400"
+                            : "text-amber-400"
+                    }
+                  >
+                    {w.isExternal
+                      ? "감시전용"
+                      : w.valve === null
+                        ? "-"
+                        : w.valve === 0
+                          ? "OPEN"
+                          : "SHUT"}
+                  </span>
+                </div>
+                <div className="mt-0.5 truncate text-[10px] text-slate-500" title={w.gasName}>
+                  {w.gasName}
+                </div>
               </div>
-              <div className="mt-1 font-mono text-lg font-black text-white">
-                {w.bar} <span className="text-xs font-bold text-slate-400">bar</span>
-              </div>
-              <div className="mt-0.5 flex items-center justify-between font-mono text-[10px] text-slate-400">
-                <span>{w.raw === null ? "원시: - (----)" : `원시: ${w.raw} (${w.hex})`}</span>
-                <span
-                  className={
-                    w.valve === null
-                      ? "text-slate-500"
-                      : w.valve === 0
-                        ? "text-emerald-400"
-                        : "text-amber-400"
-                  }
-                >
-                  {w.valve === null ? "-" : w.valve === 0 ? "OPEN" : "SHUT"}
-                </span>
-              </div>
-              <div className="mt-0.5 truncate text-[10px] text-slate-500" title={w.gasName}>
-                {w.gasName}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 

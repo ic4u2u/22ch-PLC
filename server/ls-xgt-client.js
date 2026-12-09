@@ -12,6 +12,11 @@
 
 const net = require("net");
 
+function formatKstTimestamp() {
+  const kst = new Date(Date.now() + 9 * 60 * 60 * 1000);
+  return kst.toISOString().replace("T", " ").slice(0, 23);
+}
+
 class LsXgtClient {
   /**
    * @param {object} options
@@ -105,7 +110,7 @@ class LsXgtClient {
       .replace(/(.{2})/g, "$1 ")
       .trim();
     const recordBase = {
-      timestamp: new Date().toISOString().replace("T", " ").slice(0, 23),
+      timestamp: formatKstTimestamp(),
       protocol: "XGT",
       op: opLabel,
       txHex,
@@ -189,7 +194,7 @@ class LsXgtClient {
   /**
    * 연속 워드 읽기: Command 0x0054, DataType 0x0014 (연속 바이트 %MB 읽기)
    * %MW100은 바이트 오프셋 %MB200에 해당하며, wordCount * 2 바이트(22워드 = 44B)를 읽어
-   * 16비트 부호 없는 정수 배열로 변환합니다.
+   * 16비트 부호 있는 정수(Int16) 배열로 변환합니다. (음수 단선값 -10 -> -1.0 bar 정확 반영)
    *
    * @param {number} startWordAddr 시작 워드 주소 (예: 100 -> %MW100 = %MB200)
    * @param {number} wordCount 읽을 워드 개수 (기본: 22 -> 44 Bytes)
@@ -240,7 +245,7 @@ class LsXgtClient {
     const dataByteCount = response.readUInt16LE(30);
     const words = [];
     for (let i = 0; i < dataByteCount && 32 + i + 1 < response.length; i += 2) {
-      words.push(response.readUInt16LE(32 + i));
+      words.push(response.readInt16LE(32 + i));
     }
     return words;
   }
@@ -293,8 +298,9 @@ class LsXgtClient {
   /**
    * 범용 연속 바이트 읽기: Command 0x0054, DataType 0x0014
    * (%MB200, %DB200, %MB0, %PB32 등 어떤 디바이스 영역이든 16비트 워드 배열로 반환)
+   * @param {boolean} [signed=false] true면 부호 있는 16비트 정수(Int16LE, 압력용), false면 부호 없는 정수(UInt16LE, 비트워드용)
    */
-  async readContinuousWords(varName, wordCount = 1, opLabel = null, onTx = null) {
+  async readContinuousWords(varName, wordCount = 1, opLabel = null, onTx = null, signed = false) {
     const varBuf = Buffer.from(varName, "ascii");
     const byteCount = wordCount * 2;
     const bodyLen = 2 + 2 + 2 + 2 + 2 + varBuf.length + 2;
@@ -331,20 +337,21 @@ class LsXgtClient {
     const dataByteCount = response.readUInt16LE(30);
     const words = [];
     for (let i = 0; i < dataByteCount && 32 + i + 1 < response.length; i += 2) {
-      words.push(response.readUInt16LE(32 + i));
+      words.push(signed ? response.readInt16LE(32 + i) : response.readUInt16LE(32 + i));
     }
     return words;
   }
 
   /**
-   * D 디바이스 연속 워드 읽기 (현장 규격: D100~D121 = %DB200부터 44바이트)
+   * D 디바이스 연속 워드 읽기 (현장 규격: D100~D121 = %DB200부터 44바이트, 부호 있는 정수 Int16)
    */
   async readDWords(startDAddr = 100, wordCount = 22, onTx = null) {
     return this.readContinuousWords(
       `%DB${startDAddr * 2}`,
       wordCount,
       `READ D${startDAddr}~D${startDAddr + wordCount - 1} (${wordCount}W)`,
-      onTx
+      onTx,
+      true
     );
   }
 
