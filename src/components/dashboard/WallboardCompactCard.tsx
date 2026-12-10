@@ -12,6 +12,7 @@ import React from "react";
 import ThreeCylinderCanvas from "./ThreeCylinderCanvas";
 import {
   ChannelData,
+  DepletionAlarmMode,
   LanguageMode,
   PressureUnit,
   formatChannelCode,
@@ -21,6 +22,7 @@ import {
   getGasPhysicsMeta,
   getUiText,
   getUnitLabel,
+  isChannelDepleted,
 } from "./types";
 
 interface CardCommonProps {
@@ -53,8 +55,9 @@ function getCylinderVisual(ch: ChannelData) {
       badge: "센서점검",
     };
   }
+  const mode: DepletionAlarmMode = ch.depletionAlarmMode === "PLC_LINKED" ? "PLC_LINKED" : "STANDALONE";
   if (ch.valveState === 1 || ch.status === "SHUTOFF") {
-    const isDepleted = ch.pressureBar <= ch.dangerBar * 1.35;
+    const isDepleted = isChannelDepleted(ch, mode);
     return {
       pct,
       zFactor: phys.zFactor,

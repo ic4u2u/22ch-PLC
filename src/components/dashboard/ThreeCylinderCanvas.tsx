@@ -10,7 +10,13 @@
 
 import React, { useEffect, useRef } from "react";
 import * as THREE from "three";
-import { BubbleSpeedMode, ChannelData, getGasPhysicsMeta } from "./types";
+import {
+  BubbleSpeedMode,
+  ChannelData,
+  DepletionAlarmMode,
+  getGasPhysicsMeta,
+  isChannelDepleted,
+} from "./types";
 
 interface CylinderInstance {
   id: number;
@@ -597,6 +603,7 @@ function renderSharedLoop() {
 interface ThreeCylinderCanvasProps {
   ch: ChannelData;
   gasColor: string;
+  depletionAlarmMode?: DepletionAlarmMode;
   containerClassName?: string;
   badgeClassName?: string;
 }
@@ -604,6 +611,7 @@ interface ThreeCylinderCanvasProps {
 export default function ThreeCylinderCanvas({
   ch,
   gasColor,
+  depletionAlarmMode = "STANDALONE",
   containerClassName = "h-[clamp(76px,15.5vh,270px)] w-auto",
   badgeClassName = "px-1.5 py-0.5 text-[clamp(0.68rem,0.8vw,1.35rem)]",
 }: ThreeCylinderCanvasProps) {
@@ -625,7 +633,7 @@ export default function ThreeCylinderCanvas({
       isDanger: ch.status === "DANGER",
       isFault: ch.status === "SENSOR_FAULT",
       isWarn: ch.status === "WARN",
-      isEmptyStandby: ch.valveState === 1 && ch.pressureBar <= (ch.dangerBar || 15),
+      isEmptyStandby: ch.valveState === 1 && isChannelDepleted(ch, depletionAlarmMode),
     };
 
     if (!eng) {
@@ -639,7 +647,17 @@ export default function ThreeCylinderCanvas({
     if (eng.rafId === null) {
       eng.rafId = requestAnimationFrame(renderSharedLoop);
     }
-  }, [ch.id, ch.valveState, ch.status, ch.pressureBar, ch.dangerBar, pct, gasColor]);
+  }, [
+    ch.id,
+    ch.valveState,
+    ch.status,
+    ch.pressureBar,
+    ch.dangerBar,
+    ch.plcEmptyAlarm,
+    depletionAlarmMode,
+    pct,
+    gasColor,
+  ]);
 
   useEffect(() => {
     const handleVisibility = () => {

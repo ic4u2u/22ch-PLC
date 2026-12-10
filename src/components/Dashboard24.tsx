@@ -15,6 +15,7 @@ import {
   BankConfig,
   BubbleSpeedMode,
   ChannelData,
+  DepletionAlarmMode,
   DiagnosticsData,
   HistoryLogItem,
   LanguageMode,
@@ -80,6 +81,8 @@ export default function Dashboard24() {
   const [warnAutoRestoreAt, setWarnAutoRestoreAt] = useState<number | null>(null);
   const [warnAutoRestoreRemainSec, setWarnAutoRestoreRemainSec] = useState<number | null>(null);
   const [preSwitchAlertEnabled, setPreSwitchAlertEnabled] = useState(true);
+  const [depletionAlarmMode, setDepletionAlarmMode] =
+    useState<DepletionAlarmMode>("STANDALONE");
   const warnEnabledRef = useRef(true);
   const preSwitchAlertRef = useRef(true);
   const preSwitchNotifiedRef = useRef<Record<string, boolean>>({});
@@ -188,6 +191,10 @@ export default function Dashboard24() {
       if (savedWarn === "false") setWarnPressureEnabled(false);
       const savedPreAlert = window.localStorage.getItem("acsc_preswitch_alert");
       if (savedPreAlert === "false") setPreSwitchAlertEnabled(false);
+      const savedDepletionMode = window.localStorage.getItem("acsc_depletion_alarm_mode");
+      if (savedDepletionMode === "PLC_LINKED" || savedDepletionMode === "STANDALONE") {
+        setDepletionAlarmMode(savedDepletionMode);
+      }
       const savedCtrl = window.localStorage.getItem("acsc_controller_configs");
       if (savedCtrl) {
         const parsed = JSON.parse(savedCtrl);
@@ -356,6 +363,16 @@ export default function Dashboard24() {
               if (p.settings?.controller_configs && typeof p.settings.controller_configs === "object") {
                 setControllerConfigs(p.settings.controller_configs);
               }
+              if (p.settings?.depletion_alarm_mode) {
+                const mode: DepletionAlarmMode =
+                  p.settings.depletion_alarm_mode === "PLC_LINKED"
+                    ? "PLC_LINKED"
+                    : "STANDALONE";
+                setDepletionAlarmMode(mode);
+                try {
+                  window.localStorage.setItem("acsc_depletion_alarm_mode", mode);
+                } catch {}
+              }
             } else if (msg.type === "AUTH_ERROR") {
               authTokenRef.current = "";
               setIsUnlocked(false);
@@ -430,6 +447,16 @@ export default function Dashboard24() {
               }
               if (msg.payload.controller_configs && typeof msg.payload.controller_configs === "object") {
                 setControllerConfigs(msg.payload.controller_configs);
+              }
+              if (msg.payload.depletion_alarm_mode) {
+                const mode: DepletionAlarmMode =
+                  msg.payload.depletion_alarm_mode === "PLC_LINKED"
+                    ? "PLC_LINKED"
+                    : "STANDALONE";
+                setDepletionAlarmMode(mode);
+                try {
+                  window.localStorage.setItem("acsc_depletion_alarm_mode", mode);
+                } catch {}
               }
               fetchAllLogs();
             } else if (msg.type === "LEAK_TEST_SAVED") {
@@ -856,6 +883,7 @@ export default function Dashboard24() {
             onChangeUnit={setUnit}
             langMode={langMode}
             warnPressureEnabled={warnPressureEnabled}
+            depletionAlarmMode={depletionAlarmMode}
             diagnostics={diagnostics}
             isStandaloneWallboard={true}
             isUnlocked={isUnlocked}
@@ -972,6 +1000,26 @@ export default function Dashboard24() {
                 );
                 return next;
               });
+            }}
+            depletionAlarmMode={depletionAlarmMode}
+            onChangeDepletionAlarmMode={(nextMode) => {
+              setDepletionAlarmMode(nextMode);
+              try {
+                window.localStorage.setItem("acsc_depletion_alarm_mode", nextMode);
+              } catch {}
+              if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+                wsRef.current.send(
+                  JSON.stringify({
+                    type: "SET_DEPLETION_ALARM_MODE",
+                    payload: { mode: nextMode },
+                  })
+                );
+              }
+              showToast(
+                nextMode === "PLC_LINKED"
+                  ? "🔗 소진경보 [PLC 연동] — 잔여량이 7bar/5bar 이하라도 PLC 소진경보 주소가 정상이면 정상 표시됩니다."
+                  : "🚨 소진경보 [단독] — 잔여량이 7bar(아세틸렌 5bar) 이하 시 교체(소진) 표시됩니다."
+              );
             }}
             isUnlocked={isUnlocked}
             unlockRemainSec={unlockRemainSec}
@@ -1395,6 +1443,7 @@ export default function Dashboard24() {
                 onChangeUnit={setUnit}
                 langMode={langMode}
                 warnPressureEnabled={warnPressureEnabled}
+                depletionAlarmMode={depletionAlarmMode}
                 diagnostics={diagnostics}
                 isStandaloneWallboard={false}
                 isUnlocked={isUnlocked}

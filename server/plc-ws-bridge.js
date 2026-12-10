@@ -533,6 +533,7 @@ const server = http.createServer(async (req, res) => {
       bank_configs: getSetting("bank_configs", []),
       fa_preset: getSetting("fa_preset", null),
       floorplan_bg: getSetting("floorplan_bg", { dataUrl: "" }),
+      depletion_alarm_mode: getSetting("depletion_alarm_mode", "STANDALONE"),
       isDefaultPin: isUsingDefaultPin(),
     });
   }
@@ -615,6 +616,7 @@ wss.on("connection", (ws, req) => {
           fa_preset: getSetting("fa_preset", null),
           floorplan_bg: getSetting("floorplan_bg", { dataUrl: "" }),
           controller_configs: getSetting("controller_configs", {}),
+          depletion_alarm_mode: getSetting("depletion_alarm_mode", "STANDALONE"),
           isDefaultPin: isUsingDefaultPin(),
         },
       },
@@ -836,6 +838,25 @@ wss.on("connection", (ws, req) => {
             channel_configs: getSetting("channel_configs", []),
           },
         });
+      } else if (type === "SET_DEPLETION_ALARM_MODE") {
+        const nextMode = payload.mode === "PLC_LINKED" ? "PLC_LINKED" : "STANDALONE";
+        setSetting("depletion_alarm_mode", nextMode);
+        logAudit(
+          actorTag,
+          "DEPLETION_MODE_CHANGE",
+          "SYSTEM",
+          `소진경보 판정 모드 변경 → ${
+            nextMode === "PLC_LINKED"
+              ? "PLC 연동 (소진경보 주소 기준, 미사용 뱅크 정상 처리)"
+              : "단독 (7bar / 5bar 이하 압력 기준)"
+          }`
+        );
+        broadcast({
+          type: "SETTINGS_SYNC",
+          payload: {
+            depletion_alarm_mode: nextMode,
+          },
+        });
       } else if (type === "SAVE_LEAK_TEST") {
         const chId = Number(payload.channelId);
         if (!isValidChannelId(chId)) return;
@@ -953,12 +974,17 @@ setInterval(async () => {
 
   const channelConfigs = getSetting("channel_configs", []);
   const bankConfigs = getSetting("bank_configs", []);
+  const depletionAlarmMode = getSetting("depletion_alarm_mode", "STANDALONE");
 
   const evaluatedChannels = enrichChannelsWithPlcMeta(
     evaluateChannels(
       runtimeState.rawPressures,
       runtimeState.rawValves,
-      channelConfigs
+      channelConfigs,
+      {
+        emptyAlarms: runtimeState.emptyAlarms,
+        depletionAlarmMode,
+      }
     )
   );
 

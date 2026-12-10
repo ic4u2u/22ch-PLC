@@ -11,6 +11,7 @@
 import React, { useEffect, useState } from "react";
 import {
   ChannelData,
+  DepletionAlarmMode,
   DiagnosticsData,
   LanguageMode,
   PressureUnit,
@@ -18,6 +19,7 @@ import {
   getDisplayGasName,
   getGasPhysicsMeta,
   getUnitLabel,
+  isChannelDepleted,
 } from "./types";
 import { BankPairItem } from "./GasFilterBar";
 import ThreeCylinderCanvas from "./ThreeCylinderCanvas";
@@ -29,6 +31,7 @@ interface SimpleMonitorViewProps {
   unit: PressureUnit;
   langMode?: LanguageMode;
   warnPressureEnabled?: boolean;
+  depletionAlarmMode?: DepletionAlarmMode;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
   onExitSimpleView: () => void;
@@ -36,37 +39,34 @@ interface SimpleMonitorViewProps {
 }
 
 /**
- * 와이지원(YG-1) 공식 심볼 로고 (기울어진 3단 빗금 + G 엠블럼)
+ * 와이지원(YG-1) 공식 로고 (YG 심볼 + YG-1 CO., LTD. 워드마크)
  */
 function YgOneLogo() {
   return (
-    <div className="flex items-center justify-center rounded-xl bg-white/95 px-[clamp(0.6rem,0.7vw,1.4rem)] py-[clamp(0.25rem,0.3vw,0.6rem)] shadow-[0_2px_14px_rgba(230,30,42,0.4)] ring-1 ring-red-500/30 shrink-0">
-      <svg
-        viewBox="0 0 118 42"
-        className="h-[clamp(26px,2vw,54px)] w-auto"
-        xmlns="http://www.w3.org/2000/svg"
-        aria-label="YG-1 로고"
-      >
-        {/* 좌측 상단 작은 평행사변형 */}
-        <polygon points="10,7 22,7 18,14 6,14" fill="#E61E2A" />
-        {/* 좌측 중간 기울어진 빗금 */}
-        <polygon points="27,7 39,7 28,25 16,25" fill="#E61E2A" />
-        {/* 중앙 긴 기울어진 빗금 */}
-        <polygon points="44,7 56,7 38,36 26,36" fill="#E61E2A" />
-        {/* 우측 기울어진 굵은 G */}
-        <path
-          d="M96,15 C94,10 88,7 80,7 C67,7 57,15 54,23 C51,31 58,36 70,36 C81,36 89,31 93,23 L95,19 L74,19 L72,25 L82,25 C80,29 76,30 72,30 C65,30 63,27 65,22 C67,17 72,13 79,13 C83,13 85,15 86,17 Z"
-          fill="#E61E2A"
-        />
-      </svg>
+    <div className="flex items-center justify-center rounded-xl bg-white/95 px-[clamp(0.65rem,0.85vw,1.5rem)] py-[clamp(0.3rem,0.38vw,0.65rem)] shadow-[0_2px_14px_rgba(237,28,36,0.35)] ring-1 ring-[#ed1c24]/30 shrink-0">
+      <img
+        src="/images/yg1-logo.png"
+        alt="YG-1 CO., LTD. 로고"
+        className="h-[clamp(22px,1.6vw,42px)] w-auto max-w-none object-contain select-none"
+        draggable={false}
+      />
     </div>
   );
 }
 
-function getCylinderFillStyle(ch: ChannelData, gasColor: string) {
+function getCylinderFillStyle(
+  ch: ChannelData,
+  gasColor: string,
+  depletionAlarmMode: DepletionAlarmMode = "STANDALONE"
+) {
   const phys = getGasPhysicsMeta(ch.gasCode, ch.pressureBar, ch.maxBar);
   const pct = phys.realMassPct;
   const isOpen = ch.valveState === 0;
+  const isDepleted = isChannelDepleted(ch, depletionAlarmMode);
+  const isUnusedNormalInPlcMode =
+    depletionAlarmMode === "PLC_LINKED" &&
+    !ch.plcEmptyAlarm &&
+    ch.pressureBar <= (ch.dangerBar || 7);
 
   if (ch.status === "SENSOR_FAULT") {
     return {
@@ -79,17 +79,16 @@ function getCylinderFillStyle(ch: ChannelData, gasColor: string) {
     };
   }
   if (!isOpen) {
-    const isEmpty = ch.pressureBar <= (ch.dangerBar || 15);
     return {
       pct,
-      top: isEmpty ? "#fb7185" : "#94a3b8",
-      mid: isEmpty ? "#e11d48" : "#475569",
-      bottom: isEmpty ? "#881337" : "#1e293b",
-      stroke: isEmpty ? "#f43f5e" : "#64748b",
-      label: isEmpty ? "교체필요" : "대기중",
+      top: isDepleted ? "#fb7185" : "#94a3b8",
+      mid: isDepleted ? "#e11d48" : "#475569",
+      bottom: isDepleted ? "#881337" : "#1e293b",
+      stroke: isDepleted ? "#f43f5e" : "#64748b",
+      label: isDepleted ? "교체필요" : "대기중",
     };
   }
-  if (ch.status === "DANGER") {
+  if (ch.status === "DANGER" || isDepleted) {
     return {
       pct,
       top: "#fda4af",
@@ -99,7 +98,7 @@ function getCylinderFillStyle(ch: ChannelData, gasColor: string) {
       label: "공급중",
     };
   }
-  if (ch.status === "WARN") {
+  if (ch.status === "WARN" && !isUnusedNormalInPlcMode) {
     return {
       pct,
       top: "#fde68a",
@@ -126,6 +125,7 @@ export default function SimpleMonitorView({
   unit,
   langMode = "KO",
   warnPressureEnabled = true,
+  depletionAlarmMode = "STANDALONE",
   isFullscreen,
   onToggleFullscreen,
   onExitSimpleView,
@@ -161,7 +161,7 @@ export default function SimpleMonitorView({
     (c) =>
       c.status === "DANGER" ||
       c.status === "SENSOR_FAULT" ||
-      (c.valveState === 1 && c.pressureBar <= (c.dangerBar || 15))
+      (c.valveState === 1 && isChannelDepleted(c, depletionAlarmMode))
   );
 
   const renderGasCard = (pair: BankPairItem) => {
@@ -171,8 +171,8 @@ export default function SimpleMonitorView({
     const isAOpen = chA.valveState === 0;
     const isBOpen = chB.valveState === 0;
 
-    const aStyle = getCylinderFillStyle(chA, gasColor);
-    const bStyle = getCylinderFillStyle(chB, gasColor);
+    const aStyle = getCylinderFillStyle(chA, gasColor, depletionAlarmMode);
+    const bStyle = getCylinderFillStyle(chB, gasColor, depletionAlarmMode);
 
     const isAAlert =
       chA.status === "DANGER" ||
@@ -195,6 +195,18 @@ export default function SimpleMonitorView({
 
     const replaceSideLabel =
       isAAlert && isBAlert ? "좌·우(A/B)" : isAAlert ? "좌측 A" : isBAlert ? "우측 B" : "";
+
+    const isBankUnwired = Boolean(
+      depletionAlarmMode === "PLC_LINKED" &&
+        (chA.isUnwiredSensor || chB.isUnwiredSensor) &&
+        !chA.plcEmptyAlarm &&
+        !chB.plcEmptyAlarm
+    );
+    const isSupplyOff = Boolean(
+      diagnostics.plcConnected &&
+        !chA.isExternalCabinet &&
+        chA.supplySwitchOn === false
+    );
 
     const statusBadge = !diagnostics.plcConnected
       ? {
@@ -220,6 +232,16 @@ export default function SimpleMonitorView({
       ? {
           label: `⚠️ 주의 (${replaceSideLabel})`,
           cls: "border-amber-400/90 bg-gradient-to-b from-amber-500/35 to-amber-900/70 text-amber-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.3)]",
+        }
+      : isBankUnwired
+      ? {
+          label: "✅ 정상 (미사용)",
+          cls: "border-emerald-400/60 bg-gradient-to-b from-emerald-500/20 to-slate-900/85 text-emerald-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]",
+        }
+      : isSupplyOff
+      ? {
+          label: "⏸️ 공급차단 (정상)",
+          cls: "border-sky-400/60 bg-gradient-to-b from-sky-500/25 to-slate-900/85 text-sky-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]",
         }
       : {
           label: "✅ 정상",
@@ -301,11 +323,13 @@ export default function SimpleMonitorView({
           <ThreeCylinderCanvas
             ch={chA}
             gasColor={gasColor}
+            depletionAlarmMode={depletionAlarmMode}
             containerClassName="h-[clamp(62px,13.5vh,250px)] w-auto"
           />
           <ThreeCylinderCanvas
             ch={chB}
             gasColor={gasColor}
+            depletionAlarmMode={depletionAlarmMode}
             containerClassName="h-[clamp(62px,13.5vh,250px)] w-auto"
           />
           {isBAlert && (
@@ -366,13 +390,10 @@ export default function SimpleMonitorView({
         isFullscreen ? "min-h-full lg:h-full lg:overflow-hidden" : "min-h-[82vh]"
       }`}
     >
-      {/* 1. 상단 전용 헤더: YG-1 공식 로고 + 와이지원 | 가스 모니터링 시스템 | 인천 제2공장 + 대형 날짜·시간 */}
+      {/* 1. 상단 전용 헤더: YG-1 CO., LTD. 공식 로고 | 가스 모니터링 시스템 | 인천 제2공장 + 대형 날짜·시간 */}
       <header className="flex flex-wrap items-center justify-between gap-2.5 shrink-0 rounded-2xl border border-cyan-400/35 bg-gradient-to-r from-slate-950/95 via-[#071836]/95 to-slate-950/95 px-4 sm:px-6 py-[clamp(0.4rem,0.6vh,1.1rem)] shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_6px_20px_rgba(0,0,0,0.45)]">
         <div className="flex flex-wrap items-center gap-2.5 sm:gap-4">
           <YgOneLogo />
-          <span className="text-[clamp(1.1rem,1.35vw,2.5rem)] font-black tracking-tight text-white drop-shadow">
-            와이지원
-          </span>
           <span className="hidden sm:inline-block h-[clamp(1.1rem,1.35vw,2.3rem)] w-0.5 rounded-full bg-gradient-to-b from-cyan-400 to-blue-600" />
           <span className="text-[clamp(1rem,1.2vw,2.2rem)] font-black tracking-tight bg-gradient-to-r from-cyan-300 via-sky-200 to-white bg-clip-text text-transparent">
             가스 모니터링 시스템
@@ -474,8 +495,17 @@ export default function SimpleMonitorView({
             {attentionChannels.length > 0 ? "🚨" : "✅"}
           </span>
           <div className="min-w-0">
-            <div className="text-[clamp(0.68rem,0.72vw,1.15rem)] font-bold text-slate-300">
-              설비 특이사항
+            <div className="flex items-center gap-1.5 text-[clamp(0.68rem,0.72vw,1.15rem)] font-bold text-slate-300">
+              <span>설비 특이사항</span>
+              <span
+                className={`rounded px-1.5 py-0.5 text-[clamp(0.55rem,0.58vw,0.9rem)] font-extrabold ${
+                  depletionAlarmMode === "PLC_LINKED"
+                    ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/40"
+                    : "bg-amber-500/20 text-amber-300 border border-amber-400/40"
+                }`}
+              >
+                {depletionAlarmMode === "PLC_LINKED" ? "PLC연동" : "단독"}
+              </span>
             </div>
             <div
               className={`truncate text-[clamp(0.76rem,0.9vw,1.55rem)] font-black leading-tight ${

@@ -12,6 +12,7 @@ import React, { useState, useEffect } from "react";
 import {
   APP_UPDATE_STAMP,
   ChannelData,
+  DepletionAlarmMode,
   DiagnosticsData,
   LanguageMode,
   PressureUnit,
@@ -49,6 +50,7 @@ interface WallboardViewProps {
   onChangeUnit?: (u: PressureUnit) => void;
   langMode?: LanguageMode;
   warnPressureEnabled?: boolean;
+  depletionAlarmMode?: DepletionAlarmMode;
   diagnostics: DiagnosticsData;
   isStandaloneWallboard: boolean;
   isUnlocked?: boolean;
@@ -71,6 +73,7 @@ export default function WallboardView({
   onChangeUnit,
   langMode = "KO",
   warnPressureEnabled = true,
+  depletionAlarmMode = "STANDALONE",
   diagnostics,
   isStandaloneWallboard,
   isUnlocked = false,
@@ -258,6 +261,7 @@ export default function WallboardView({
           unit={unit}
           langMode={langMode}
           warnPressureEnabled={warnPressureEnabled}
+          depletionAlarmMode={depletionAlarmMode}
           isFullscreen={isFullscreen}
           onToggleFullscreen={toggleFullscreen}
           onExitSimpleView={() => {

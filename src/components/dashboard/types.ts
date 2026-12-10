@@ -8,13 +8,14 @@
 export type PressureUnit = 0 | 1 | 2 | 3; // 0: PSI, 1: Bar(기본), 2: MPa, 3: %
 export type LanguageMode = "KO" | "EN";
 export type BubbleSpeedMode = "NORMAL" | "SLOW";
+export type DepletionAlarmMode = "STANDALONE" | "PLC_LINKED"; // 단독(7/5bar이하) | PLC연동(소진경보 주소 기준)
 
 // 상용 버전 정식 출시 전까지 화면 상단에 표시할 최신 버전 및 업데이트 일시 스탬프
 // next.config.mjs에서 실행/빌드 시점에 자동 주입되는 한국 시간(KST) 스탬프를 우선 사용합니다.
 const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-07";
 
 export const APP_UPDATE_STAMP =
-  `v2.13 · 업데이트: ${BUILD_DATE_STAMP} (11뱅크 새 표준순서 · 한/영 전환 · 개별 교체압력 · 예고압력 On/Off)`;
+  `v2.14 · 업데이트: ${BUILD_DATE_STAMP} (YG-1 CO., LTD. 로고 · 소진경보 단독/PLC연동 · 미사용 뱅크 정상처리)`;
 
 export type FacilityZone = "CABINET" | "AUTO_CHANGE";
 
@@ -69,7 +70,24 @@ export interface ChannelData {
   remainingMinutesTotal: number;
   isExternalCabinet?: boolean;
   plcEmptyAlarm?: boolean;
+  depletionAlarmMode?: DepletionAlarmMode;
+  isUnwiredSensor?: boolean;
   supplySwitchOn?: boolean;
+}
+
+/**
+ * 소진경보(교체필요) 판정 공통 헬퍼
+ * - STANDALONE(단독): 7bar(아세틸렌 5bar) 이하 시 교체(소진) 표시
+ * - PLC_LINKED(PLC 연동): 잔여량이 7bar/5bar 이하라도 PLC 소진경보 주소(M0000~M003D)가 정상이면 정상 표시
+ */
+export function isChannelDepleted(
+  ch: Pick<ChannelData, "pressureBar" | "dangerBar" | "plcEmptyAlarm">,
+  mode: DepletionAlarmMode = "STANDALONE"
+): boolean {
+  if (mode === "PLC_LINKED") {
+    return Boolean(ch.plcEmptyAlarm);
+  }
+  return ch.pressureBar <= (ch.dangerBar || 7);
 }
 
 export interface BankConfig {

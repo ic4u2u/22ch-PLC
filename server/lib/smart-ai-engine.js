@@ -25,9 +25,12 @@ const bankSwitchTimers = {};
 /**
  * 24채널 데이터 평가 및 센서 자가 진단 수행
  */
-function evaluateChannels(rawRegisters, valveRegisters, channelConfigs) {
+function evaluateChannels(rawRegisters, valveRegisters, channelConfigs, options = {}) {
   const nowIso = new Date().toISOString().replace("T", " ").slice(0, 19);
   const yearMonth = nowIso.slice(0, 7);
+  const emptyAlarms = Array.isArray(options.emptyAlarms) ? options.emptyAlarms : [];
+  const depletionAlarmMode =
+    options.depletionAlarmMode === "PLC_LINKED" ? "PLC_LINKED" : "STANDALONE";
 
   return channelConfigs.map((cfg, idx) => {
     const rawVal = Number(rawRegisters[idx] ?? 0);
@@ -36,6 +39,7 @@ function evaluateChannels(rawRegisters, valveRegisters, channelConfigs) {
     const offset = Number(cfg.calibrationOffset || 0);
     const calibratedBar = Number((rawBar + offset).toFixed(1));
     const maxBar = Number(cfg.maxBar || 150.0);
+    const plcEmptyAlarm = Boolean(emptyAlarms[idx]);
 
     const prev = prevChannelState[idx];
     let isSensorFault = false;
@@ -47,7 +51,7 @@ function evaluateChannels(rawRegisters, valveRegisters, channelConfigs) {
       const suddenDrop =
         prev.rawBar !== null && prev.rawBar - rawBar >= 45.0 && rawBar <= 5.0;
 
-      if (rawBar < 0) {
+      if (rawBar < 0 && !(depletionAlarmMode === "PLC_LINKED" && !plcEmptyAlarm)) {
         isSensorFault = true;
         faultReason = "4~20mA 루프 단선 (< 0 bar)";
       } else if (calibratedBar > upperLimit || rawBar > upperLimit) {
@@ -56,8 +60,12 @@ function evaluateChannels(rawRegisters, valveRegisters, channelConfigs) {
       } else if (suddenDrop) {
         isSensorFault = true;
         faultReason = `0.5초 내 급락 단선 감지 (-${(prev.rawBar - rawBar).toFixed(1)} bar)`;
-      } else if (idx === CHANNEL_COUNT - 1 && rawBar === 0) {
-        // 22번 채널(마지막 채널) 4~20mA 단선 급락(0 반환) 유지 구간
+      } else if (
+        idx === CHANNEL_COUNT - 1 &&
+        rawBar === 0 &&
+        !(depletionAlarmMode === "PLC_LINKED" && !plcEmptyAlarm)
+      ) {
+        // 22번 채널(마지막 채널) 4~20mA 단선 급락(0 반환) 유지 구간 (단, PLC 연동 미사용 정상 뱅크 제외)
         isSensorFault = true;
         faultReason = "4~20mA 전류 루프 단선 (0.0 bar 급락)";
       }
@@ -121,27 +129,39 @@ function evaluateChannels(rawRegisters, valveRegisters, channelConfigs) {
     prev.rawBar = rawBar;
     prev.calibratedBar = calibratedBar;
 
+    const minDanger = Number(cfg.dangerBar || 7.0);
+    // 소진경보 판정: 단독(STANDALONE)=압력 기준(7bar/5bar 이하), PLC 연동(PLC_LINKED)=PLC 소진경보 주소 기준
+    const isDepleted =
+      depletionAlarmMode === "PLC_LINKED"
+        ? plcEmptyAlarm
+        : calibratedBar <= minDanger;
+    const isUnusedNormalInPlcMode =
+      depletionAlarmMode === "PLC_LINKED" &&
+      !plcEmptyAlarm &&
+      calibratedBar <= minDanger;
+
     // 상태 등급 판정 (SENSOR_FAULT 최우선 분리 -> 밸브 오차단 방지)
     let status = "NORMAL";
     if (isSensorFault) {
       status = "SENSOR_FAULT";
     } else if (valveState === 1) {
       status = "SHUTOFF";
-    } else if (calibratedBar <= Number(cfg.dangerBar || 15.0)) {
+    } else if (isDepleted) {
       status = "DANGER";
-    } else if (calibratedBar <= Number(cfg.warnBar || 35.0)) {
+    } else if (!isUnusedNormalInPlcMode && calibratedBar <= Number(cfg.warnBar || 35.0)) {
       status = "WARN";
     }
 
     // 잔여 소진 예상 시간(분) 계산 (현재 압력에서 dangerBar까지 남은 시간)
-    const usableBar = Math.max(0, calibratedBar - Number(cfg.dangerBar || 15.0));
+    const usableBar = Math.max(0, calibratedBar - minDanger);
     const effectiveRate = Math.max(0.02, prev.dropRateBarPerSec); // 최소 소모율 보정
     const remainingSec = valveState === 1 ? 0 : Math.round(usableBar / effectiveRate);
     const remainingHours = Math.floor(remainingSec / 3600);
     const remainingMinutes = Math.floor((remainingSec % 3600) / 60);
 
-    const minDanger = Number(cfg.dangerBar || 15.0);
     const cleanPressure = Math.max(0, calibratedBar);
+    const isUnwiredSensor =
+      depletionAlarmMode === "PLC_LINKED" && !plcEmptyAlarm && rawBar < 0;
 
     return {
       ...cfg,
@@ -150,16 +170,20 @@ function evaluateChannels(rawRegisters, valveRegisters, channelConfigs) {
       pressureBar: cleanPressure,
       valveState, // 0: OPEN, 1: SHUTOFF
       status, // NORMAL | WARN | DANGER | SHUTOFF | SENSOR_FAULT
+      plcEmptyAlarm,
+      depletionAlarmMode,
+      isUnwiredSensor,
       faultReason,
       dropRateBarPerSec: prev.dropRateBarPerSec,
-      remainingText:
-        valveState === 1
-          ? cleanPressure <= minDanger
-            ? `빈 통 (${cleanPressure}b) · 교체필요`
-            : `예비대기 (${cleanPressure}b · 기밀정상)`
-          : isSensorFault
-          ? "센서 점검 필요"
-          : `약 ${remainingHours}시간 ${remainingMinutes}분 남음`,
+      remainingText: isUnwiredSensor
+        ? "미사용 · 센서 미연결"
+        : valveState === 1
+        ? isDepleted
+          ? `빈 통 (${cleanPressure}b) · 교체필요`
+          : `예비대기 (${cleanPressure}b · 기밀정상)`
+        : isSensorFault
+        ? "센서 점검 필요"
+        : `약 ${remainingHours}시간 ${remainingMinutes}분 남음`,
       remainingMinutesTotal: Math.round(remainingSec / 60),
     };
   });
@@ -220,8 +244,13 @@ async function evaluateBanksAndSwitch(
 
     // 2. 사전 예고 알람 감지 (STANDBY_EMPTY_WARN):
     // 주 실린더 잔량이 주의 기준 이하인데 예비(Standby) 실린더마저 비어 있으면 경보 발생
+    // (단, PLC 연동 모드에서 소진경보 주소가 정상인 미사용 뱅크는 제외)
+    const isUnusedNormalInPlcMode =
+      primaryCh.depletionAlarmMode === "PLC_LINKED" &&
+      !primaryCh.plcEmptyAlarm &&
+      primaryCh.pressureBar <= switchBar;
     const isPrimaryLowWarn =
-      !primaryFault && primaryCh.pressureBar <= warnBar;
+      !primaryFault && !isUnusedNormalInPlcMode && primaryCh.pressureBar <= warnBar;
     const standbyEmptyWarn = isPrimaryLowWarn && !standbyReady;
 
     if (standbyEmptyWarn && !bank._warnedStandbyEmpty) {

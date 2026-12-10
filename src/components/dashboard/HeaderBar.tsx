@@ -15,6 +15,7 @@ import React from "react";
 import {
   APP_UPDATE_STAMP,
   BubbleSpeedMode,
+  DepletionAlarmMode,
   DiagnosticsData,
   LanguageMode,
   PressureUnit,
@@ -33,6 +34,8 @@ interface HeaderBarProps {
   onToggleWarnPressure?: (autoRestore2h?: boolean) => void;
   preSwitchAlertEnabled?: boolean;
   onTogglePreSwitchAlert?: () => void;
+  depletionAlarmMode?: DepletionAlarmMode;
+  onChangeDepletionAlarmMode?: (mode: DepletionAlarmMode) => void;
   isUnlocked: boolean;
   unlockRemainSec: number;
   onClickPinToggle: () => void;
@@ -73,6 +76,8 @@ export default function HeaderBar({
   onToggleWarnPressure,
   preSwitchAlertEnabled = true,
   onTogglePreSwitchAlert,
+  depletionAlarmMode = "STANDALONE",
+  onChangeDepletionAlarmMode,
   isUnlocked,
   unlockRemainSec,
   onClickPinToggle,
@@ -342,6 +347,38 @@ export default function HeaderBar({
               >
                 {preSwitchAlertEnabled ? "⏳ 30분전 알림 ON" : "⏳ 30분전 알림 OFF"}
               </button>
+            )}
+            {onChangeDepletionAlarmMode && (
+              <div
+                className="flex items-center rounded-lg border border-slate-700 bg-slate-900/90 p-0.5"
+                title="소진경보 선택: 단독(7bar/5bar 이하 교체 표시) / PLC 연동(소진경보 주소 정상 시 미사용 뱅크 정상 처리)"
+              >
+                <span className="px-2 text-[11px] font-bold text-slate-400 whitespace-nowrap">
+                  소진경보
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onChangeDepletionAlarmMode("STANDALONE")}
+                  className={`min-h-[30px] rounded-md px-2 py-1 text-[11px] font-extrabold transition-all whitespace-nowrap ${
+                    depletionAlarmMode === "STANDALONE"
+                      ? "bg-amber-500/25 border border-amber-400/60 text-amber-200"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  단독
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeDepletionAlarmMode("PLC_LINKED")}
+                  className={`min-h-[30px] rounded-md px-2 py-1 text-[11px] font-extrabold transition-all whitespace-nowrap ${
+                    depletionAlarmMode === "PLC_LINKED"
+                      ? "bg-emerald-500/25 border border-emerald-400/60 text-emerald-200"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  PLC연동
+                </button>
+              </div>
             )}
           </div>
 
