@@ -298,8 +298,16 @@ export default function SimpleMonitorView({
               </span>
             </div>
           )}
-          <ThreeCylinderCanvas ch={chA} gasColor={gasColor} />
-          <ThreeCylinderCanvas ch={chB} gasColor={gasColor} />
+          <ThreeCylinderCanvas
+            ch={chA}
+            gasColor={gasColor}
+            containerClassName="h-[clamp(62px,13.5vh,250px)] w-auto"
+          />
+          <ThreeCylinderCanvas
+            ch={chB}
+            gasColor={gasColor}
+            containerClassName="h-[clamp(62px,13.5vh,250px)] w-auto"
+          />
           {isBAlert && (
             <div className="pointer-events-none absolute right-0 top-1/2 -translate-y-1/2 z-10 flex flex-col items-center justify-center rounded-xl border border-rose-400/90 bg-rose-950/90 px-[clamp(0.3rem,0.4vw,0.7rem)] py-[clamp(0.25rem,0.35vw,0.6rem)] text-white shadow-[0_0_14px_rgba(244,63,94,0.65)] animate-pulse whitespace-nowrap">
               <span className="text-[clamp(0.6rem,0.68vw,1.15rem)] font-black leading-none">
@@ -313,11 +321,13 @@ export default function SimpleMonitorView({
         </div>
 
         {/* 하단: 3D 그라데이션 공급중 / 대기중 알약 + 종합 상태 */}
-        <div className="space-y-[clamp(0.25rem,0.4vh,0.6rem)] shrink-0">
+        <div className="space-y-[clamp(0.22rem,0.35vh,0.55rem)] shrink-0">
           <div className="grid grid-cols-2 gap-1.5">
             <span
-              className={`rounded-xl py-[clamp(0.28rem,0.42vh,0.7rem)] text-[clamp(0.7rem,0.85vw,1.45rem)] font-black whitespace-nowrap transition-all ${
-                isAOpen
+              className={`rounded-xl py-[clamp(0.24rem,0.38vh,0.65rem)] text-[clamp(0.68rem,0.82vw,1.4rem)] font-black whitespace-nowrap transition-all ${
+                aStyle.label === "점검"
+                  ? "border border-purple-400/70 bg-gradient-to-b from-purple-600 to-purple-950 text-white"
+                  : isAOpen
                   ? "bg-gradient-to-b from-emerald-400 to-emerald-600 text-slate-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.5),0_3px_10px_rgba(16,185,129,0.5)]"
                   : aStyle.label === "교체필요"
                   ? "border border-rose-400/70 bg-gradient-to-b from-rose-700 to-rose-950 text-white"
@@ -327,8 +337,10 @@ export default function SimpleMonitorView({
               {aStyle.label}
             </span>
             <span
-              className={`rounded-xl py-[clamp(0.28rem,0.42vh,0.7rem)] text-[clamp(0.7rem,0.85vw,1.45rem)] font-black whitespace-nowrap transition-all ${
-                isBOpen
+              className={`rounded-xl py-[clamp(0.24rem,0.38vh,0.65rem)] text-[clamp(0.68rem,0.82vw,1.4rem)] font-black whitespace-nowrap transition-all ${
+                bStyle.label === "점검"
+                  ? "border border-purple-400/70 bg-gradient-to-b from-purple-600 to-purple-950 text-white"
+                  : isBOpen
                   ? "bg-gradient-to-b from-emerald-400 to-emerald-600 text-slate-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.5),0_3px_10px_rgba(16,185,129,0.5)]"
                   : bStyle.label === "교체필요"
                   ? "border border-rose-400/70 bg-gradient-to-b from-rose-700 to-rose-950 text-white"
@@ -350,70 +362,70 @@ export default function SimpleMonitorView({
 
   return (
     <div
-      className={`flex flex-col justify-between gap-[clamp(0.5rem,0.9vh,1rem)] rounded-2xl border border-cyan-500/45 bg-gradient-to-b from-[#05152e] via-[#071c3d] to-[#020814] p-[clamp(0.6rem,1vw,1.5rem)] shadow-[0_0_50px_rgba(6,182,212,0.16)] ${
-        isFullscreen ? "min-h-full" : "min-h-[84vh]"
+      className={`flex flex-col justify-between gap-[clamp(0.4rem,0.75vh,0.9rem)] rounded-2xl border border-cyan-500/45 bg-gradient-to-b from-[#05152e] via-[#071c3d] to-[#020814] p-[clamp(0.45rem,0.85vw,1.35rem)] shadow-[0_0_50px_rgba(6,182,212,0.16)] ${
+        isFullscreen ? "min-h-full lg:h-full lg:overflow-hidden" : "min-h-[82vh]"
       }`}
     >
       {/* 1. 상단 전용 헤더: YG-1 공식 로고 + 와이지원 | 가스 모니터링 시스템 | 인천 제2공장 + 대형 날짜·시간 */}
-      <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-cyan-400/35 bg-gradient-to-r from-slate-950/95 via-[#071836]/95 to-slate-950/95 px-4 sm:px-6 py-[clamp(0.6rem,0.7vw,1.25rem)] shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_6px_20px_rgba(0,0,0,0.45)]">
-        <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+      <header className="flex flex-wrap items-center justify-between gap-2.5 shrink-0 rounded-2xl border border-cyan-400/35 bg-gradient-to-r from-slate-950/95 via-[#071836]/95 to-slate-950/95 px-4 sm:px-6 py-[clamp(0.4rem,0.6vh,1.1rem)] shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_6px_20px_rgba(0,0,0,0.45)]">
+        <div className="flex flex-wrap items-center gap-2.5 sm:gap-4">
           <YgOneLogo />
-          <span className="text-[clamp(1.2rem,1.4vw,2.6rem)] font-black tracking-tight text-white drop-shadow">
+          <span className="text-[clamp(1.1rem,1.35vw,2.5rem)] font-black tracking-tight text-white drop-shadow">
             와이지원
           </span>
-          <span className="hidden sm:inline-block h-[clamp(1.2rem,1.4vw,2.4rem)] w-0.5 rounded-full bg-gradient-to-b from-cyan-400 to-blue-600" />
-          <span className="text-[clamp(1.05rem,1.25vw,2.3rem)] font-black tracking-tight bg-gradient-to-r from-cyan-300 via-sky-200 to-white bg-clip-text text-transparent">
+          <span className="hidden sm:inline-block h-[clamp(1.1rem,1.35vw,2.3rem)] w-0.5 rounded-full bg-gradient-to-b from-cyan-400 to-blue-600" />
+          <span className="text-[clamp(1rem,1.2vw,2.2rem)] font-black tracking-tight bg-gradient-to-r from-cyan-300 via-sky-200 to-white bg-clip-text text-transparent">
             가스 모니터링 시스템
           </span>
           <span className="hidden md:inline-block h-5 w-px bg-slate-700" />
-          <span className="rounded-xl border border-cyan-400/45 bg-gradient-to-b from-cyan-500/25 to-blue-900/40 px-[clamp(0.75rem,0.9vw,1.6rem)] py-[clamp(0.25rem,0.3vw,0.55rem)] text-[clamp(0.875rem,1vw,1.8rem)] font-black text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]">
+          <span className="rounded-xl border border-cyan-400/45 bg-gradient-to-b from-cyan-500/25 to-blue-900/40 px-[clamp(0.65rem,0.85vw,1.5rem)] py-[clamp(0.2rem,0.28vw,0.5rem)] text-[clamp(0.8rem,0.95vw,1.7rem)] font-black text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]">
             인천 제2공장
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-2 rounded-xl border border-cyan-400/40 bg-slate-950/90 px-3.5 py-1.5 font-mono text-[clamp(0.85rem,1vw,1.8rem)] font-black text-white shadow-inner">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2 rounded-xl border border-cyan-400/40 bg-slate-950/90 px-3 py-1 font-mono text-[clamp(0.8rem,0.95vw,1.7rem)] font-black text-white shadow-inner">
             <span className="text-cyan-300">📅</span>
             <span className="tabular-nums">{dateTimeText || "----"}</span>
           </div>
           <button
             type="button"
             onClick={onToggleFullscreen}
-            className="rounded-xl border border-cyan-400/60 bg-gradient-to-b from-cyan-500 to-blue-600 px-3 py-2 text-[clamp(0.75rem,0.85vw,1.4rem)] font-black text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_12px_rgba(6,182,212,0.35)] hover:brightness-110 transition-all"
+            className="rounded-xl border border-cyan-400/60 bg-gradient-to-b from-cyan-500 to-blue-600 px-3 py-1.5 text-[clamp(0.72rem,0.82vw,1.35rem)] font-black text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_4px_12px_rgba(6,182,212,0.35)] hover:brightness-110 transition-all"
           >
             {isFullscreen ? "✕ 종료" : "⛶ 전체화면"}
           </button>
           <button
             type="button"
             onClick={onExitSimpleView}
-            className="rounded-xl border border-slate-600 bg-gradient-to-b from-slate-800 to-slate-900 px-3 py-2 text-[clamp(0.75rem,0.85vw,1.4rem)] font-extrabold text-slate-100 hover:bg-slate-700 transition-all"
+            className="rounded-xl border border-slate-600 bg-gradient-to-b from-slate-800 to-slate-900 px-3 py-1.5 text-[clamp(0.72rem,0.82vw,1.35rem)] font-extrabold text-slate-100 hover:bg-slate-700 transition-all"
           >
             ↩ 기본뷰
           </button>
         </div>
       </header>
 
-      {/* 2. 중앙 2단 3D 가스 모니터링 그리드 (1단: 가스캐비닛 5종 / 2단: 오토체인지 6종 — 절대 겹침 없음) */}
-      <div className="grid flex-1 grid-rows-2 gap-[clamp(0.5rem,0.9vh,1rem)]">
-        <div className="grid grid-cols-1 gap-[clamp(0.5rem,0.8vw,1.2rem)] sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+      {/* 2. 중앙 2단 3D 가스 모니터링 그리드 (1단: 가스캐비닛 5종 / 2단: 오토체인지 6종 — 1024px 이상에서 2줄 고정) */}
+      <div className="grid flex-1 min-h-0 gap-[clamp(0.4rem,0.75vh,0.9rem)] lg:grid-rows-2">
+        <div className="grid min-h-0 grid-cols-1 gap-[clamp(0.4rem,0.7vw,1.1rem)] sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
           {cabinetPairs.map(renderGasCard)}
         </div>
 
-        <div className="grid grid-cols-1 gap-[clamp(0.5rem,0.8vw,1.2rem)] sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
+        <div className="grid min-h-0 grid-cols-1 gap-[clamp(0.4rem,0.7vw,1.1rem)] sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6">
           {autoPairs.map(renderGasCard)}
         </div>
       </div>
 
       {/* 3. 하단 4가지 핵심 설비 요약 (4칸 동일 높이 1줄 고정 + 4K 유체 폰트) */}
-      <footer className="grid grid-cols-1 gap-[clamp(0.5rem,0.8vw,1.2rem)] sm:grid-cols-2 lg:grid-cols-4 shrink-0">
-        <div className="flex items-center gap-3.5 rounded-2xl border border-cyan-400/35 bg-gradient-to-b from-slate-900/95 to-slate-950 px-4 sm:px-5 py-[clamp(0.5rem,0.65vh,1.1rem)] shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]">
-          <span className="text-[clamp(1.4rem,1.6vw,2.6rem)] shrink-0">📡</span>
+      <footer className="grid grid-cols-1 gap-[clamp(0.4rem,0.7vw,1.1rem)] sm:grid-cols-2 lg:grid-cols-4 shrink-0">
+        <div className="flex items-center gap-3 rounded-2xl border border-cyan-400/35 bg-gradient-to-b from-slate-900/95 to-slate-950 px-3.5 sm:px-4 py-[clamp(0.38rem,0.55vh,0.95rem)] shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]">
+          <span className="text-[clamp(1.25rem,1.5vw,2.4rem)] shrink-0">📡</span>
           <div className="min-w-0">
-            <div className="text-[clamp(0.7rem,0.75vw,1.2rem)] font-bold text-slate-300">
+            <div className="text-[clamp(0.68rem,0.72vw,1.15rem)] font-bold text-slate-300">
               PLC 통신 상태
             </div>
             <div
-              className={`text-[clamp(0.85rem,0.95vw,1.65rem)] font-black leading-tight whitespace-nowrap ${
+              className={`truncate text-[clamp(0.76rem,0.9vw,1.55rem)] font-black leading-tight ${
                 diagnostics.plcConnected ? "text-emerald-300" : "text-rose-400"
               }`}
             >
@@ -424,25 +436,25 @@ export default function SimpleMonitorView({
           </div>
         </div>
 
-        <div className="flex items-center gap-3.5 rounded-2xl border border-cyan-400/35 bg-gradient-to-b from-slate-900/95 to-slate-950 px-4 sm:px-5 py-[clamp(0.5rem,0.65vh,1.1rem)] shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]">
-          <span className="text-[clamp(1.4rem,1.6vw,2.6rem)] shrink-0">🟢</span>
+        <div className="flex items-center gap-3 rounded-2xl border border-cyan-400/35 bg-gradient-to-b from-slate-900/95 to-slate-950 px-3.5 sm:px-4 py-[clamp(0.38rem,0.55vh,0.95rem)] shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]">
+          <span className="text-[clamp(1.25rem,1.5vw,2.4rem)] shrink-0">🟢</span>
           <div className="min-w-0">
-            <div className="text-[clamp(0.7rem,0.75vw,1.2rem)] font-bold text-slate-300">
+            <div className="text-[clamp(0.68rem,0.72vw,1.15rem)] font-bold text-slate-300">
               전체 가동 현황
             </div>
-            <div className="text-[clamp(0.85rem,0.95vw,1.65rem)] font-black text-white leading-tight whitespace-nowrap">
+            <div className="truncate text-[clamp(0.76rem,0.9vw,1.55rem)] font-black text-white leading-tight">
               {allPairs.length}종 가스 (공급 {supplyCount} · 대기 {standbyCount})
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-3.5 rounded-2xl border border-cyan-400/35 bg-gradient-to-b from-slate-900/95 to-slate-950 px-4 sm:px-5 py-[clamp(0.5rem,0.65vh,1.1rem)] shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]">
-          <span className="text-[clamp(1.4rem,1.6vw,2.6rem)] shrink-0">🛡️</span>
+        <div className="flex items-center gap-3 rounded-2xl border border-cyan-400/35 bg-gradient-to-b from-slate-900/95 to-slate-950 px-3.5 sm:px-4 py-[clamp(0.38rem,0.55vh,0.95rem)] shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]">
+          <span className="text-[clamp(1.25rem,1.5vw,2.4rem)] shrink-0">🛡️</span>
           <div className="min-w-0">
-            <div className="text-[clamp(0.7rem,0.75vw,1.2rem)] font-bold text-slate-300">
+            <div className="text-[clamp(0.68rem,0.72vw,1.15rem)] font-bold text-slate-300">
               무중단 자동절체 인터록
             </div>
-            <div className="text-[clamp(0.85rem,0.95vw,1.65rem)] font-black text-cyan-300 leading-tight whitespace-nowrap">
+            <div className="truncate text-[clamp(0.76rem,0.9vw,1.55rem)] font-black text-cyan-300 leading-tight">
               {diagnostics.plcConnected ? "정상 감시중 (350ms)" : "조작 안전 잠금중"}
             </div>
           </div>
@@ -452,21 +464,21 @@ export default function SimpleMonitorView({
           onClick={() => {
             if (attentionChannels[0]) onSelectChannel?.(attentionChannels[0]);
           }}
-          className={`flex items-center gap-3.5 rounded-2xl border px-4 sm:px-5 py-[clamp(0.5rem,0.65vh,1.1rem)] shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] ${
+          className={`flex items-center gap-3 rounded-2xl border px-3.5 sm:px-4 py-[clamp(0.38rem,0.55vh,0.95rem)] shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] ${
             attentionChannels.length > 0
               ? "cursor-pointer border-rose-500/80 bg-gradient-to-b from-rose-950/70 to-slate-950 hover:brightness-110"
               : "border-cyan-400/35 bg-gradient-to-b from-slate-900/95 to-slate-950"
           }`}
         >
-          <span className="text-[clamp(1.4rem,1.6vw,2.6rem)] shrink-0">
+          <span className="text-[clamp(1.25rem,1.5vw,2.4rem)] shrink-0">
             {attentionChannels.length > 0 ? "🚨" : "✅"}
           </span>
           <div className="min-w-0">
-            <div className="text-[clamp(0.7rem,0.75vw,1.2rem)] font-bold text-slate-300">
+            <div className="text-[clamp(0.68rem,0.72vw,1.15rem)] font-bold text-slate-300">
               설비 특이사항
             </div>
             <div
-              className={`text-[clamp(0.85rem,0.95vw,1.65rem)] font-black leading-tight whitespace-nowrap ${
+              className={`truncate text-[clamp(0.76rem,0.9vw,1.55rem)] font-black leading-tight ${
                 attentionChannels.length > 0 ? "text-rose-300" : "text-emerald-300"
               }`}
             >
