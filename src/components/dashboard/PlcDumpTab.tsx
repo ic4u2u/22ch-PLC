@@ -39,11 +39,11 @@ interface PlcDumpTabProps {
 const DEFAULT_XGT_TX_HEX =
   "4C 53 49 53 2D 58 47 54 00 00 00 00 A0 33 01 00 12 00 00 00 54 00 14 00 00 00 01 00 06 00 25 4D 42 32 30 30 2C 00";
 
-// 현장 PLC(D100~D121) -> 화면 Word1~22(UI 1~11뱅크) 매핑 주소
-const UI_FIELD_D_ADDRS = [
-  100, 101, 102, 103, 104, 105, 106, 107, 108, 109,
-  112, 113, 114, 115, 116, 117, 118, 119, 120, 121,
-  110, 111,
+// 현장 PLC 워드 순서(Word 1~22 = D100~D121) -> 화면 UI 채널 인덱스(0~21, CH01~CH22) 매핑
+const PLC_WORD_TO_UI_INDEX = [
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, // Word 1~10 (D100~D109): N2(N5)~O2(N5) -> UI CH01~10
+  20, 21, // Word 11~12 (D110~D111): H2(저장소) -> UI CH21~22 (11번 뱅크)
+  10, 11, 12, 13, 14, 15, 16, 17, 18, 19, // Word 13~22 (D112~D121): 외부캐비넷 -> UI CH11~20 (6~10번 뱅크)
 ];
 
 function formatKstTimestamp() {
@@ -233,8 +233,9 @@ export default function PlcDumpTab({
     const isModbus = (dump?.protocol || "").toUpperCase().includes("MODBUS");
     if (isBufferCleared) {
       return Array.from({ length: 22 }, (_, i) => {
-        const isExternal = Boolean(channels[i]?.isExternalCabinet) || (i >= 10 && i <= 19);
-        const dAddr = `D${UI_FIELD_D_ADDRS[i] ?? 100 + i}`;
+        const uiIdx = PLC_WORD_TO_UI_INDEX[i] ?? i;
+        const isExternal = Boolean(channels[uiIdx]?.isExternalCabinet) || (uiIdx >= 10 && uiIdx <= 19);
+        const dAddr = `D${100 + i}`;
         return {
           wordNo: i + 1,
           mwAddr: isModbus ? `%MW${100 + i}` : dAddr,
@@ -245,16 +246,17 @@ export default function PlcDumpTab({
           hex: "----",
           valve: null as number | null,
           isExternal,
-          gasName: channels[i]?.gasName || `CH${String(i + 1).padStart(2, "0")}`,
+          gasName: channels[uiIdx]?.gasName || `CH${String(uiIdx + 1).padStart(2, "0")}`,
         };
       });
     }
     if (dump && dump.rawPressures && dump.rawPressures.length > 0) {
       return Array.from({ length: 22 }, (_, i) => {
-        const raw = Number(dump.rawPressures[i] ?? 0);
-        const isExternal = Boolean(channels[i]?.isExternalCabinet) || (i >= 10 && i <= 19);
-        const valve = isExternal ? null : Number(dump.rawValves?.[i] ?? 0);
-        const dAddr = `D${UI_FIELD_D_ADDRS[i] ?? 100 + i}`;
+        const uiIdx = PLC_WORD_TO_UI_INDEX[i] ?? i;
+        const raw = Number(dump.rawPressures[uiIdx] ?? 0);
+        const isExternal = Boolean(channels[uiIdx]?.isExternalCabinet) || (uiIdx >= 10 && uiIdx <= 19);
+        const valve = isExternal ? null : Number(dump.rawValves?.[uiIdx] ?? 0);
+        const dAddr = `D${100 + i}`;
         return {
           wordNo: i + 1,
           mwAddr: isModbus ? `%MW${100 + i}` : dAddr,
@@ -265,16 +267,17 @@ export default function PlcDumpTab({
           hex: `0x${(raw & 0xffff).toString(16).toUpperCase().padStart(4, "0")}`,
           valve,
           isExternal,
-          gasName: channels[i]?.gasName || `CH${String(i + 1).padStart(2, "0")}`,
+          gasName: channels[uiIdx]?.gasName || `CH${String(uiIdx + 1).padStart(2, "0")}`,
         };
       });
     }
     return Array.from({ length: 22 }, (_, i) => {
-      const ch = channels[i];
+      const uiIdx = PLC_WORD_TO_UI_INDEX[i] ?? i;
+      const ch = channels[uiIdx];
       const raw = ch ? Math.round(ch.pressureBar * 10) : 0;
-      const isExternal = Boolean(ch?.isExternalCabinet) || (i >= 10 && i <= 19);
+      const isExternal = Boolean(ch?.isExternalCabinet) || (uiIdx >= 10 && uiIdx <= 19);
       const valve = isExternal ? null : (ch?.valveState ?? 0);
-      const dAddr = `D${UI_FIELD_D_ADDRS[i] ?? 100 + i}`;
+      const dAddr = `D${100 + i}`;
       return {
         wordNo: i + 1,
         mwAddr: isModbus ? `%MW${100 + i}` : dAddr,
@@ -285,7 +288,7 @@ export default function PlcDumpTab({
         hex: `0x${(raw & 0xffff).toString(16).toUpperCase().padStart(4, "0")}`,
         valve,
         isExternal,
-        gasName: ch?.gasName || `CH${String(i + 1).padStart(2, "0")}`,
+        gasName: ch?.gasName || `CH${String(uiIdx + 1).padStart(2, "0")}`,
       };
     });
   }, [isBufferCleared, dump, channels]);

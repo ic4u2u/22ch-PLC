@@ -97,7 +97,8 @@ export default function WallboardView({
   const [fontScale, setFontScale] = useState<"NORMAL" | "LARGE">("NORMAL");
   const [themeStyle, setThemeStyle] = useState<ThemeStyle>("NEON_DARK");
   const [clockText, setClockText] = useState<string>("");
-  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  // 초기 SW 시작 시 전체화면(간편모니터링)을 첫 화면으로 즉시 표시
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(true);
 
   const unitLabel = getUnitLabel(unit);
 

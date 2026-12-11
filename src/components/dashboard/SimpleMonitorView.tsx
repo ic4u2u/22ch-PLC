@@ -22,7 +22,7 @@ import {
   isChannelDepleted,
 } from "./types";
 import { BankPairItem } from "./GasFilterBar";
-import ThreeCylinderCanvas from "./ThreeCylinderCanvas";
+import ThreeBankAssemblyCanvas from "./ThreeBankAssemblyCanvas";
 
 interface SimpleMonitorViewProps {
   allPairs: BankPairItem[];
@@ -308,8 +308,8 @@ export default function SimpleMonitorView({
           </div>
         </div>
 
-        {/* 중앙: 3D 입체 실린더 2기 + 알람 시 모서리 플로팅 '좌측 A' / '우측 B' 배지 (실린더 밀림·글자 꺾임 제로) */}
-        <div className="relative my-1 flex flex-1 items-center justify-center gap-[clamp(0.5rem,1.1vw,2rem)] min-h-0">
+        {/* 중앙: 3D 통합 가스 공급 유닛 (상단 레귤레이터·게이지 + 연결 배관·유체 흐름 + A/B 입체 실린더) */}
+        <div className="relative my-0.5 flex flex-1 items-center justify-center min-h-0">
           {isAAlert && (
             <div className="pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 z-10 flex flex-col items-center justify-center rounded-xl border border-rose-400/90 bg-rose-950/90 px-[clamp(0.3rem,0.4vw,0.7rem)] py-[clamp(0.25rem,0.35vw,0.6rem)] text-white shadow-[0_0_14px_rgba(244,63,94,0.65)] animate-pulse whitespace-nowrap">
               <span className="text-[clamp(0.6rem,0.68vw,1.15rem)] font-black leading-none">
@@ -320,17 +320,12 @@ export default function SimpleMonitorView({
               </span>
             </div>
           )}
-          <ThreeCylinderCanvas
-            ch={chA}
+          <ThreeBankAssemblyCanvas
+            chA={chA}
+            chB={chB}
             gasColor={gasColor}
             depletionAlarmMode={depletionAlarmMode}
-            containerClassName="h-[clamp(62px,13.5vh,250px)] w-auto"
-          />
-          <ThreeCylinderCanvas
-            ch={chB}
-            gasColor={gasColor}
-            depletionAlarmMode={depletionAlarmMode}
-            containerClassName="h-[clamp(62px,13.5vh,250px)] w-auto"
+            containerClassName="h-[clamp(96px,17.5vh,280px)] w-full max-w-[300px]"
           />
           {isBAlert && (
             <div className="pointer-events-none absolute right-0 top-1/2 -translate-y-1/2 z-10 flex flex-col items-center justify-center rounded-xl border border-rose-400/90 bg-rose-950/90 px-[clamp(0.3rem,0.4vw,0.7rem)] py-[clamp(0.25rem,0.35vw,0.6rem)] text-white shadow-[0_0_14px_rgba(244,63,94,0.65)] animate-pulse whitespace-nowrap">
