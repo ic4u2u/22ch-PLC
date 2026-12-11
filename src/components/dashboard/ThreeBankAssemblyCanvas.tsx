@@ -720,17 +720,6 @@ function drawOverlayHud(
     inst.isBOpen,
     inst.isBDanger || inst.isBFault || inst.isBEmpty
   );
-
-  // 3. 상단 공정공급 텍스트 라벨
-  if (inst.isAOpen || inst.isBOpen) {
-    ctx.save();
-    ctx.font = "900 10px ui-sans-serif, system-ui, sans-serif";
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    ctx.fillStyle = "#6ee7b7";
-    ctx.fillText("공정공급", 152, 16);
-    ctx.restore();
-  }
 }
 
 function draw2DFallback(
