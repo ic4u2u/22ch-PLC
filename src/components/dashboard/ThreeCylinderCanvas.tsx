@@ -423,8 +423,11 @@ function recoverEngineIfLost(): SharedEngine | null {
   }
 
   const savedInstances = engine.instances;
-  const savedRafId = engine.rafId;
   try {
+    if (engine.rafId !== null) {
+      cancelAnimationFrame(engine.rafId);
+      engine.rafId = null;
+    }
     engine.renderer.dispose();
   } catch {
     // 이미 손실된 컨텍스트 dispose 오류 무시
@@ -435,7 +438,6 @@ function recoverEngineIfLost(): SharedEngine | null {
     for (const [id, inst] of savedInstances.entries()) {
       rebuilt.instances.set(id, inst);
     }
-    rebuilt.rafId = savedRafId;
   }
   return rebuilt;
 }
@@ -562,8 +564,8 @@ function renderSharedLoop() {
         ctx.clearRect(0, 0, RENDER_W, RENDER_H);
         ctx.drawImage(activeEngine.renderer!.domElement, 0, 0, RENDER_W, RENDER_H);
 
-        // WebGL이 버퍼는 살아있다고 보고하면서 실제로는 투명 픽셀만 출력하는 드라이버/GPU 버그 감지
-        if (!checkedFirstFrame && activeEngine.frameCount <= 20) {
+        // 장시간 구동·절전 복귀 후 WebGL이 투명 픽셀만 출력하는 드라이버/GPU 버그 상시 감지 (매 30프레임마다 점검)
+        if (!checkedFirstFrame && activeEngine.frameCount % 30 === 0) {
           checkedFirstFrame = true;
           try {
             const alpha = ctx.getImageData(

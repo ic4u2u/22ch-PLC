@@ -664,7 +664,6 @@ function drawOverlayHud(
   const drawCylinderBadge = (
     cx: number,
     pct: number,
-    sideLabel: string,
     isOpen: boolean,
     isAlert: boolean
   ) => {
@@ -692,50 +691,18 @@ function drawOverlayHud(
     ctx.textBaseline = "middle";
     ctx.fillStyle = isAlert ? "#fda4af" : "#ffffff";
     ctx.fillText(`${Math.round(pct)}%`, cx, capY + capH / 2 + 0.5);
-
-    // 2. 하단 A / B 식별 배지 (y ~ 236)
-    const tagW = 46;
-    const tagH = 20;
-    const tagX = cx - tagW / 2;
-    const tagY = 235;
-
-    ctx.beginPath();
-    ctx.roundRect(tagX, tagY, tagW, tagH, 6);
-    ctx.fillStyle = isAlert
-      ? "rgba(190, 18, 60, 0.92)"
-      : isOpen
-        ? "rgba(16, 185, 129, 0.95)"
-        : "rgba(30, 41, 59, 0.92)";
-    ctx.fill();
-    ctx.lineWidth = 1.2;
-    ctx.strokeStyle = isAlert
-      ? "#fda4af"
-      : isOpen
-        ? "#a7f3d0"
-        : "rgba(100, 116, 139, 0.7)";
-    ctx.stroke();
-
-    ctx.font = "900 11px ui-sans-serif, system-ui, sans-serif";
-    ctx.fillStyle = isOpen && !isAlert ? "#022c22" : "#f8fafc";
-    ctx.fillText(
-      isOpen ? `${sideLabel} 공급` : `${sideLabel} 대기`,
-      cx,
-      tagY + tagH / 2 + 0.5
-    );
     ctx.restore();
   };
 
   drawCylinderBadge(
     94,
     inst.pctA,
-    "A",
     inst.isAOpen,
     inst.isADanger || inst.isAFault || inst.isAEmpty
   );
   drawCylinderBadge(
     186,
     inst.pctB,
-    "B",
     inst.isBOpen,
     inst.isBDanger || inst.isBFault || inst.isBEmpty
   );
@@ -947,7 +914,14 @@ function startRenderLoop() {
       return;
     }
 
+    let checkedHealth = false;
     engine.instances.forEach((inst) => {
+      if (engine!.force2DFallback) {
+        const ctx = inst.canvas.getContext("2d");
+        if (ctx) draw2DFallback(ctx, inst, engine!.animTime);
+        return;
+      }
+
       const colA = resolveColor(
         inst.isADanger,
         inst.isAFault,
@@ -1052,6 +1026,27 @@ function startRenderLoop() {
       if (!ctx) return;
       ctx.clearRect(0, 0, RENDER_W, RENDER_H);
       ctx.drawImage(renderer.domElement, 0, 0);
+
+      // 장시간 구동·절전 복귀 후 WebGL 투명 출력 상시 감지 (매 30프레임마다 2D 오버레이 전 픽셀 검사)
+      if (!checkedHealth && engine!.frameCount % 30 === 0) {
+        checkedHealth = true;
+        try {
+          const alpha = ctx.getImageData(94, 182, 1, 1).data[3];
+          if (alpha === 0) {
+            engine!.blankFrameCount += 1;
+            if (engine!.blankFrameCount >= 3) {
+              engine!.force2DFallback = true;
+              draw2DFallback(ctx, inst, engine!.animTime);
+              return;
+            }
+          } else {
+            engine!.blankFrameCount = 0;
+          }
+        } catch {
+          // getImageData 예외 시 무시
+        }
+      }
+
       drawOverlayHud(ctx, inst);
     });
   };
