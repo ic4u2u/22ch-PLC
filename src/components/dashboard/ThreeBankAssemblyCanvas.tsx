@@ -456,22 +456,31 @@ function getOrCreateSharedEngine(): SharedAssemblyEngine | null {
       color: 0x64748b,
       emissive: 0x000000,
       emissiveIntensity: 0,
-      metalness: 0.85,
-      roughness: 0.22,
+      metalness: 0.78,
+      roughness: 0.16,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: true,
     });
     const pipeBMat = new THREE.MeshStandardMaterial({
       color: 0x64748b,
       emissive: 0x000000,
       emissiveIntensity: 0,
-      metalness: 0.85,
-      roughness: 0.22,
+      metalness: 0.78,
+      roughness: 0.16,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: true,
     });
     const pipeOutMat = new THREE.MeshStandardMaterial({
       color: 0x64748b,
       emissive: 0x000000,
       emissiveIntensity: 0,
-      metalness: 0.85,
-      roughness: 0.22,
+      metalness: 0.78,
+      roughness: 0.16,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: true,
     });
 
     scene.add(new THREE.Mesh(new THREE.TubeGeometry(curveA, 28, 0.042, 10, false), pipeAMat));
@@ -480,14 +489,14 @@ function getOrCreateSharedEngine(): SharedAssemblyEngine | null {
 
     // 공정 공급 상단 화살표 콘
     const outArrow = new THREE.Mesh(
-      new THREE.ConeGeometry(0.11, 0.2, 16),
+      new THREE.ConeGeometry(0.1, 0.18, 16),
       pipeOutMat
     );
     outArrow.position.set(0, 4.14, 0);
     scene.add(outArrow);
 
-    // 배관 내부 가스 흐름 발광 비드(Beads)
-    const beadGeo = new THREE.SphereGeometry(0.068, 10, 10);
+    // 배관 내부를 따라 흐르는 슬림 유선형 가스 스트림(캡슐)
+    const beadGeo = new THREE.CapsuleGeometry(0.02, 0.1, 4, 8);
     const createBeads = (count: number, colorHex: number) => {
       const arr: THREE.Mesh[] = [];
       for (let i = 0; i < count; i++) {
@@ -637,6 +646,8 @@ function updateCylinderRig(
   });
 }
 
+const UP_AXIS = new THREE.Vector3(0, 1, 0);
+
 function updateFlowBeads(
   beads: THREE.Mesh[],
   curve: THREE.CatmullRomCurve3,
@@ -650,10 +661,13 @@ function updateFlowBeads(
     if (!active) return;
     const t = (animTime * speed + idx / beads.length) % 1;
     const pos = curve.getPointAt(t);
+    const tangent = curve.getTangentAt(t).normalize();
     bead.position.copy(pos);
-    (bead.material as THREE.MeshBasicMaterial).color.set(colorHex);
-    const pulse = 0.8 + Math.sin(t * Math.PI) * 0.45;
-    bead.scale.setScalar(pulse);
+    bead.quaternion.setFromUnitVectors(UP_AXIS, tangent);
+
+    const mat = bead.material as THREE.MeshBasicMaterial;
+    mat.color.set(colorHex);
+    mat.opacity = 0.18 + Math.sin(t * Math.PI) * 0.78;
   });
 }
 
@@ -984,36 +998,48 @@ function startRenderLoop() {
         dialMat.emissive.set("#1e293b");
       }
 
-      // 배관 발광 상태 (공급중인 라인만 밝은 에메랄드/가스색 발광)
+      // 배관 발광 상태 (공급중인 라인은 반투명 글래스 튜브로 내부 스트림이 투과되어 보임)
       if (inst.isAOpen) {
-        pipeAMat.color.set("#34d399");
-        pipeAMat.emissive.set("#10b981");
-        pipeAMat.emissiveIntensity = 0.72;
+        pipeAMat.color.set("#10b981");
+        pipeAMat.emissive.set("#059669");
+        pipeAMat.emissiveIntensity = 0.45;
+        pipeAMat.opacity = 0.48;
+        pipeAMat.depthWrite = false;
       } else {
         pipeAMat.color.set("#475569");
         pipeAMat.emissive.set("#000000");
         pipeAMat.emissiveIntensity = 0;
+        pipeAMat.opacity = 0.92;
+        pipeAMat.depthWrite = true;
       }
 
       if (inst.isBOpen) {
-        pipeBMat.color.set("#34d399");
-        pipeBMat.emissive.set("#10b981");
-        pipeBMat.emissiveIntensity = 0.72;
+        pipeBMat.color.set("#10b981");
+        pipeBMat.emissive.set("#059669");
+        pipeBMat.emissiveIntensity = 0.45;
+        pipeBMat.opacity = 0.48;
+        pipeBMat.depthWrite = false;
       } else {
         pipeBMat.color.set("#475569");
         pipeBMat.emissive.set("#000000");
         pipeBMat.emissiveIntensity = 0;
+        pipeBMat.opacity = 0.92;
+        pipeBMat.depthWrite = true;
       }
 
       const anySupply = inst.isAOpen || inst.isBOpen;
       if (anySupply) {
-        pipeOutMat.color.set("#38bdf8");
+        pipeOutMat.color.set("#0ea5e9");
         pipeOutMat.emissive.set("#0284c7");
-        pipeOutMat.emissiveIntensity = 0.85;
+        pipeOutMat.emissiveIntensity = 0.52;
+        pipeOutMat.opacity = 0.52;
+        pipeOutMat.depthWrite = false;
       } else {
         pipeOutMat.color.set("#475569");
         pipeOutMat.emissive.set("#000000");
         pipeOutMat.emissiveIntensity = 0;
+        pipeOutMat.opacity = 0.92;
+        pipeOutMat.depthWrite = true;
       }
 
       updateFlowBeads(flowBeadsA, curveA, inst.isAOpen, "#6ee7b7", engine!.animTime, 0.85);
