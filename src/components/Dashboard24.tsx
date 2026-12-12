@@ -206,10 +206,21 @@ export default function Dashboard24() {
       try {
         window.localStorage.setItem("acsc_virtual_data_enabled", "false");
       } catch {}
+      let savedOverrides: Record<string, Partial<ChannelData>> = {};
+      try {
+        const rawOverrides = window.localStorage.getItem("acsc_channel_overrides");
+        if (rawOverrides) {
+          const parsed = JSON.parse(rawOverrides);
+          if (parsed && typeof parsed === "object") {
+            savedOverrides = parsed;
+          }
+        }
+      } catch {}
       setVirtualDataEnabled(false);
       setChannels((prev) =>
         prev.map((c) => ({
           ...c,
+          ...(savedOverrides[String(c.id)] || {}),
           rawBar: 0,
           pressureBar: 0,
           status: "SHUTOFF",
@@ -1643,6 +1654,9 @@ export default function Dashboard24() {
           showToast("💾 16) 현재 운전 및 채널 설정을 FA 표준값으로 저장했습니다.");
         }}
         onRestoreFaPreset={() => {
+          try {
+            window.localStorage.removeItem("acsc_channel_overrides");
+          } catch {}
           sendWsCommand("RESTORE_FA_PRESET", {});
           showToast(
             "♻️ 17) 영점 보정값(calibrationOffset)은 보존하고 운전 설정만 FA 표준값으로 복원했습니다."
@@ -1661,9 +1675,25 @@ export default function Dashboard24() {
         bankChannels={selectedBankChannels}
         onClose={() => setSelectedChannelId(null)}
         onUpdateChannel={(id, updates, detail, actionType, applyToBank) => {
+          const persistChannelOverrides = (ids: number[]) => {
+            try {
+              const raw = window.localStorage.getItem("acsc_channel_overrides");
+              const map: Record<string, Partial<ChannelData>> =
+                raw ? JSON.parse(raw) || {} : {};
+              ids.forEach((chId) => {
+                map[String(chId)] = { ...(map[String(chId)] || {}), ...updates };
+              });
+              window.localStorage.setItem("acsc_channel_overrides", JSON.stringify(map));
+            } catch {}
+          };
+
           const targetCh = channels.find((c) => c.id === id);
           if (applyToBank && targetCh) {
             const bankId = targetCh.bankId;
+            const bankChIds = channels
+              .filter((c) => c.bankId === bankId)
+              .map((c) => c.id);
+            persistChannelOverrides(bankChIds);
             setChannels((prev) =>
               prev.map((c) => (c.bankId === bankId ? { ...c, ...updates } : c))
             );
@@ -1697,6 +1727,7 @@ export default function Dashboard24() {
             return;
           }
 
+          persistChannelOverrides([id]);
           setChannels((prev) =>
             prev.map((c) => (c.id === id ? { ...c, ...updates } : c))
           );
