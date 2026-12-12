@@ -64,6 +64,8 @@ interface SharedAssemblyEngine {
   needleBPivot: THREE.Group | null;
   needleAMat: THREE.MeshStandardMaterial | null;
   needleBMat: THREE.MeshStandardMaterial | null;
+  gaugeRingAMat: THREE.MeshStandardMaterial | null;
+  gaugeRingBMat: THREE.MeshStandardMaterial | null;
   dialPivot: THREE.Group | null;
   dialMat: THREE.MeshStandardMaterial | null;
   flowBeadsA: THREE.Mesh[];
@@ -106,9 +108,9 @@ const CYL_X = 1.0; // A/B 실린더 중심 좌우 오프셋
 const CYL_R = 0.55; // 실린더 반지름
 const CYL_BODY_BOTTOM = 0.12;
 const CYL_BODY_HEIGHT = 1.7;
-const REG_Y = 3.5;
-const REG_W = 3.0;
-const REG_H = 0.74;
+const REG_Y = 3.46;
+const REG_W = 3.12;
+const REG_H = 0.84;
 
 let engine: SharedAssemblyEngine | null = null;
 let instanceSeq = 1;
@@ -127,6 +129,8 @@ function create2DFallbackEngine(): SharedAssemblyEngine {
     needleBPivot: null,
     needleAMat: null,
     needleBMat: null,
+    gaugeRingAMat: null,
+    gaugeRingBMat: null,
     dialPivot: null,
     dialMat: null,
     flowBeadsA: [],
@@ -322,15 +326,17 @@ function getOrCreateSharedEngine(): SharedAssemblyEngine | null {
     const cylA = buildCylinderRig(scene, -CYL_X);
     const cylB = buildCylinderRig(scene, CYL_X);
 
-    // 2. 상단 자동절체 레귤레이터 본체 (y: 3.18)
+    // 2. 상단 자동절체 레귤레이터 본체 (고시인성 산업용 매니폴드 박스)
     const regGroup = new THREE.Group();
     regGroup.position.set(0, REG_Y, 0);
     scene.add(regGroup);
 
     const regBodyMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      metalness: 0.72,
-      roughness: 0.28,
+      color: 0x334155,
+      emissive: 0x1e293b,
+      emissiveIntensity: 0.45,
+      metalness: 0.45,
+      roughness: 0.35,
     });
     const regBody = new THREE.Mesh(
       new THREE.BoxGeometry(REG_W, REG_H, 0.34),
@@ -338,107 +344,223 @@ function getOrCreateSharedEngine(): SharedAssemblyEngine | null {
     );
     regGroup.add(regBody);
 
-    // 레귤레이터 전면 메탈 프레임 테두리
+    // 레귤레이터 후면 메탈 베이스
     const regFrame = new THREE.Mesh(
-      new THREE.BoxGeometry(REG_W + 0.08, REG_H + 0.08, 0.24),
+      new THREE.BoxGeometry(REG_W + 0.1, REG_H + 0.1, 0.22),
       new THREE.MeshStandardMaterial({
-        color: 0x475569,
-        metalness: 0.85,
-        roughness: 0.22,
+        color: 0x64748b,
+        emissive: 0x0f172a,
+        emissiveIntensity: 0.3,
+        metalness: 0.7,
+        roughness: 0.25,
       })
     );
-    regFrame.position.z = -0.06;
+    regFrame.position.z = -0.07;
     regGroup.add(regFrame);
 
-    // 좌/우 압력 게이지 생성 헬퍼
+    // 레귤레이터 전면 고대비 테두리 림 (네모칸 윤곽 강조)
+    const rimMat = new THREE.MeshStandardMaterial({
+      color: 0xcbd5e1,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.28,
+      metalness: 0.6,
+      roughness: 0.25,
+    });
+    const rimThickness = 0.045;
+    const rimZ = 0.175;
+    const topRim = new THREE.Mesh(
+      new THREE.BoxGeometry(REG_W + 0.04, rimThickness, 0.03),
+      rimMat
+    );
+    topRim.position.set(0, REG_H / 2, rimZ);
+    regGroup.add(topRim);
+
+    const bottomRim = new THREE.Mesh(
+      new THREE.BoxGeometry(REG_W + 0.04, rimThickness, 0.03),
+      rimMat
+    );
+    bottomRim.position.set(0, -REG_H / 2, rimZ);
+    regGroup.add(bottomRim);
+
+    const leftRim = new THREE.Mesh(
+      new THREE.BoxGeometry(rimThickness, REG_H + 0.04, 0.03),
+      rimMat
+    );
+    leftRim.position.set(-REG_W / 2, 0, rimZ);
+    regGroup.add(leftRim);
+
+    const rightRim = new THREE.Mesh(
+      new THREE.BoxGeometry(rimThickness, REG_H + 0.04, 0.03),
+      rimMat
+    );
+    rightRim.position.set(REG_W / 2, 0, rimZ);
+    regGroup.add(rightRim);
+
+    // 모서리 고정 볼트 4개 (계기판 박스 디테일)
+    const boltGeo = new THREE.CylinderGeometry(0.035, 0.035, 0.03, 12);
+    const boltMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      metalness: 0.85,
+      roughness: 0.2,
+    });
+    [
+      [-REG_W / 2 + 0.14, REG_H / 2 - 0.12],
+      [REG_W / 2 - 0.14, REG_H / 2 - 0.12],
+      [-REG_W / 2 + 0.14, -REG_H / 2 + 0.12],
+      [REG_W / 2 - 0.14, -REG_H / 2 + 0.12],
+    ].forEach(([bx, by]) => {
+      const bolt = new THREE.Mesh(boltGeo, boltMat);
+      bolt.rotation.x = Math.PI / 2;
+      bolt.position.set(bx, by, 0.185);
+      regGroup.add(bolt);
+    });
+
+    // 좌/우 압력 게이지 생성 헬퍼 (고대비 화이트 다이얼 + 컬러 구간 호 + 눈금)
     const createGauge = (xPos: number) => {
       const g = new THREE.Group();
-      g.position.set(xPos, 0.04, 0.19);
+      g.position.set(xPos, 0.0, 0.21);
       regGroup.add(g);
+
+      // 외곽 상태 발광 링 (공급중 시 초록 발광)
+      const ringMat = new THREE.MeshStandardMaterial({
+        color: 0x94a3b8,
+        emissive: 0x000000,
+        emissiveIntensity: 0,
+        metalness: 0.65,
+        roughness: 0.25,
+      });
+      const outerRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.325, 0.025, 12, 36),
+        ringMat
+      );
+      g.add(outerRing);
 
       // 외곽 메탈 베젤
       const bezel = new THREE.Mesh(
-        new THREE.TorusGeometry(0.24, 0.032, 12, 32),
+        new THREE.TorusGeometry(0.295, 0.035, 12, 36),
         new THREE.MeshStandardMaterial({
-          color: 0xcbd5e1,
-          metalness: 0.88,
+          color: 0xe2e8f0,
+          emissive: 0x475569,
+          emissiveIntensity: 0.2,
+          metalness: 0.75,
           roughness: 0.2,
         })
       );
+      bezel.position.z = 0.005;
       g.add(bezel);
 
-      // 다이얼 페이스
+      // 고대비 밝은 화이트 다이얼 페이스 (조명에 묻히지 않도록 BasicMaterial 사용)
       const face = new THREE.Mesh(
-        new THREE.CircleGeometry(0.22, 28),
-        new THREE.MeshStandardMaterial({
-          color: 0x090f1d,
-          roughness: 0.4,
-          metalness: 0.2,
+        new THREE.CircleGeometry(0.275, 32),
+        new THREE.MeshBasicMaterial({
+          color: 0xf8fafc,
         })
       );
-      face.position.z = -0.01;
+      face.position.z = -0.005;
       g.add(face);
 
-      // 게이지 눈금 호(Arc)
-      const arc = new THREE.Mesh(
-        new THREE.RingGeometry(0.155, 0.185, 24, 1, -Math.PI * 0.2, Math.PI * 1.4),
+      // 저압 경고 구간 호 (0% ~ 30%, 좌측 하단 -> 상단, 빨간색)
+      const warnArc = new THREE.Mesh(
+        new THREE.RingGeometry(0.185, 0.24, 18, 1, Math.PI * 0.72, Math.PI * 0.46),
         new THREE.MeshBasicMaterial({
-          color: 0x334155,
+          color: 0xef4444,
           side: THREE.DoubleSide,
         })
       );
-      arc.position.z = 0.004;
-      g.add(arc);
+      warnArc.position.z = 0.004;
+      g.add(warnArc);
 
-      // 회전하는 바늘 피벗
+      // 정상 압력 구간 호 (30% ~ 100%, 에메랄드 초록색)
+      const okArc = new THREE.Mesh(
+        new THREE.RingGeometry(0.185, 0.24, 24, 1, -Math.PI * 0.18, Math.PI * 0.9),
+        new THREE.MeshBasicMaterial({
+          color: 0x10b981,
+          side: THREE.DoubleSide,
+        })
+      );
+      okArc.position.z = 0.004;
+      g.add(okArc);
+
+      // 방사형 눈금 틱 마크 (9개)
+      const tickMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
+      for (let i = 0; i <= 8; i++) {
+        const deg = -125 + (i / 8) * 250;
+        const rad = (-deg * Math.PI) / 180;
+        const tickPivot = new THREE.Group();
+        tickPivot.rotation.z = rad;
+        tickPivot.position.z = 0.008;
+        const isMajor = i % 2 === 0;
+        const tick = new THREE.Mesh(
+          new THREE.BoxGeometry(isMajor ? 0.022 : 0.014, isMajor ? 0.055 : 0.036, 0.005),
+          tickMat
+        );
+        tick.position.y = isMajor ? 0.215 : 0.222;
+        tickPivot.add(tick);
+        g.add(tickPivot);
+      }
+
+      // 회전하는 고대비 바늘 피벗
       const needlePivot = new THREE.Group();
-      needlePivot.position.z = 0.018;
+      needlePivot.position.z = 0.02;
       g.add(needlePivot);
 
       const needleMat = new THREE.MeshStandardMaterial({
-        color: 0x38bdf8,
-        emissive: 0x38bdf8,
-        emissiveIntensity: 1.0,
+        color: 0x0f172a,
+        emissive: 0x0f172a,
+        emissiveIntensity: 0.25,
       });
       const needle = new THREE.Mesh(
-        new THREE.BoxGeometry(0.026, 0.17, 0.014),
+        new THREE.BoxGeometry(0.038, 0.21, 0.016),
         needleMat
       );
-      needle.position.y = 0.075;
+      needle.position.y = 0.085;
       needlePivot.add(needle);
 
-      // 중심 캡
+      // 중심 캡 (진한 메탈 + 화이트 포인트)
       const cap = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.032, 0.032, 0.025, 16),
+        new THREE.CylinderGeometry(0.048, 0.048, 0.028, 18),
         new THREE.MeshStandardMaterial({
-          color: 0xe2e8f0,
-          metalness: 0.9,
-          roughness: 0.2,
+          color: 0x1e293b,
+          metalness: 0.7,
+          roughness: 0.25,
         })
       );
       cap.rotation.x = Math.PI / 2;
-      cap.position.z = 0.022;
+      cap.position.z = 0.026;
       g.add(cap);
 
-      return { needlePivot, needleMat };
+      return { needlePivot, needleMat, ringMat };
     };
 
-    const gaugeA = createGauge(-0.85);
-    const gaugeB = createGauge(0.85);
+    const gaugeA = createGauge(-0.96);
+    const gaugeB = createGauge(0.96);
 
-    // 중앙 자동절체 셀렉터 다이얼 (공급 방향 지시)
+    // 중앙 자동절체 셀렉터 다이얼 (공급 방향 지시 — 고대비 노브)
     const dialGroup = new THREE.Group();
-    dialGroup.position.set(0, -0.02, 0.2);
+    dialGroup.position.set(0, 0.0, 0.22);
     regGroup.add(dialGroup);
 
-    const dialOuter = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.22, 0.24, 0.08, 28),
+    const dialOuterRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.25, 0.03, 12, 32),
       new THREE.MeshStandardMaterial({
-        color: 0x0284c7,
-        emissive: 0x0369a1,
-        emissiveIntensity: 0.55,
+        color: 0x38bdf8,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.45,
         metalness: 0.65,
-        roughness: 0.25,
+        roughness: 0.2,
+      })
+    );
+    dialOuterRing.position.z = 0.01;
+    dialGroup.add(dialOuterRing);
+
+    const dialOuter = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.23, 0.24, 0.07, 28),
+      new THREE.MeshStandardMaterial({
+        color: 0x0f172a,
+        emissive: 0x0c4a6e,
+        emissiveIntensity: 0.35,
+        metalness: 0.5,
+        roughness: 0.3,
       })
     );
     dialOuter.rotation.x = Math.PI / 2;
@@ -451,13 +573,13 @@ function getOrCreateSharedEngine(): SharedAssemblyEngine | null {
     const dialMat = new THREE.MeshStandardMaterial({
       color: 0x34d399,
       emissive: 0x10b981,
-      emissiveIntensity: 1.15,
+      emissiveIntensity: 1.0,
     });
     const dialPointer = new THREE.Mesh(
-      new THREE.BoxGeometry(0.045, 0.22, 0.03),
+      new THREE.BoxGeometry(0.065, 0.26, 0.035),
       dialMat
     );
-    dialPointer.position.y = 0.07;
+    dialPointer.position.y = 0.06;
     dialPivot.add(dialPointer);
 
     // 3. 3D 스테인리스/네온 배관(Pipe) 경로: 실린더 밸브 -> 레귤레이터 -> 공정 출구
@@ -559,6 +681,8 @@ function getOrCreateSharedEngine(): SharedAssemblyEngine | null {
       needleBPivot: gaugeB.needlePivot,
       needleAMat: gaugeA.needleMat,
       needleBMat: gaugeB.needleMat,
+      gaugeRingAMat: gaugeA.ringMat,
+      gaugeRingBMat: gaugeB.ringMat,
       dialPivot,
       dialMat,
       flowBeadsA,
@@ -790,17 +914,17 @@ function draw2DFallback(
   const regBottomPx = pxY(REG_Y - REG_H / 2);
   const regLeftPx = pxX(-REG_W / 2);
   const regRightPx = pxX(REG_W / 2);
-  const gaugeY = pxY(REG_Y + 0.04);
+  const gaugeY = pxY(REG_Y);
 
   ctx.save();
 
-  // 상단 레귤레이터 패널
+  // 상단 레귤레이터 패널 (밝은 스틸 패널 + 고대비 테두리)
   ctx.beginPath();
   ctx.roundRect(regLeftPx, regTopPx, regRightPx - regLeftPx, regBottomPx - regTopPx, 8);
-  ctx.fillStyle = "#1e293b";
+  ctx.fillStyle = "#334155";
   ctx.fill();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = "#475569";
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = "#cbd5e1";
   ctx.stroke();
 
   // 좌우 배관 (실린더 밸브 → 레귤레이터)
@@ -824,39 +948,63 @@ function draw2DFallback(
   ctx.lineTo(pxX(0), pxY(REG_Y + REG_H / 2 + 0.34));
   ctx.stroke();
 
-  // 게이지 바늘
+  // 게이지 바늘 (고대비 화이트 다이얼 + 컬러 구간 호)
   const drawGauge = (gx: number, pct: number, active: boolean) => {
+    const r = 0.31 * PX_PER_UNIT;
     ctx.beginPath();
-    ctx.arc(gx, gaugeY, 0.3 * PX_PER_UNIT, 0, Math.PI * 2);
-    ctx.fillStyle = "#090f1d";
+    ctx.arc(gx, gaugeY, r, 0, Math.PI * 2);
+    ctx.fillStyle = "#f8fafc";
     ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = active ? "#34d399" : "#94a3b8";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = active ? "#10b981" : "#cbd5e1";
+    ctx.stroke();
+
+    // 저압 빨강 호
+    ctx.beginPath();
+    ctx.arc(gx, gaugeY, r * 0.72, (-215 * Math.PI) / 180, (-140 * Math.PI) / 180);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "#ef4444";
+    ctx.stroke();
+
+    // 정상 초록 호
+    ctx.beginPath();
+    ctx.arc(gx, gaugeY, r * 0.72, (-140 * Math.PI) / 180, (35 * Math.PI) / 180);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "#10b981";
     ctx.stroke();
 
     const angle = (-125 + (pct / 100) * 250) * (Math.PI / 180);
     ctx.beginPath();
     ctx.moveTo(gx, gaugeY);
-    ctx.lineTo(gx + Math.sin(angle) * 0.22 * PX_PER_UNIT, gaugeY - Math.cos(angle) * 0.22 * PX_PER_UNIT);
-    ctx.strokeStyle = active ? "#34d399" : "#38bdf8";
+    ctx.lineTo(gx + Math.sin(angle) * 0.23 * PX_PER_UNIT, gaugeY - Math.cos(angle) * 0.23 * PX_PER_UNIT);
+    ctx.strokeStyle = active ? "#059669" : "#dc2626";
+    ctx.lineWidth = 2.8;
     ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(gx, gaugeY, 3.5, 0, Math.PI * 2);
+    ctx.fillStyle = "#0f172a";
+    ctx.fill();
   };
 
-  drawGauge(pxX(-0.85), inst.pctA, inst.isAOpen);
-  drawGauge(pxX(0.85), inst.pctB, inst.isBOpen);
+  drawGauge(pxX(-0.96), inst.pctA, inst.isAOpen);
+  drawGauge(pxX(0.96), inst.pctB, inst.isBOpen);
 
   // 중앙 셀렉터
   ctx.beginPath();
-  ctx.arc(pxX(0), gaugeY, 0.22 * PX_PER_UNIT, 0, Math.PI * 2);
-  ctx.fillStyle = "#0284c7";
+  ctx.arc(pxX(0), gaugeY, 0.24 * PX_PER_UNIT, 0, Math.PI * 2);
+  ctx.fillStyle = "#0f172a";
   ctx.fill();
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = "#38bdf8";
+  ctx.stroke();
   const dialAngle =
     inst.isAOpen && !inst.isBOpen ? -0.75 : inst.isBOpen && !inst.isAOpen ? 0.75 : 0;
   ctx.beginPath();
   ctx.moveTo(pxX(0), gaugeY);
-  ctx.lineTo(pxX(0) + Math.sin(dialAngle) * 0.16 * PX_PER_UNIT, gaugeY - Math.cos(dialAngle) * 0.16 * PX_PER_UNIT);
+  ctx.lineTo(pxX(0) + Math.sin(dialAngle) * 0.18 * PX_PER_UNIT, gaugeY - Math.cos(dialAngle) * 0.18 * PX_PER_UNIT);
   ctx.strokeStyle = "#34d399";
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 3.5;
   ctx.stroke();
 
   // 실린더 2기
@@ -970,6 +1118,8 @@ function startRenderLoop() {
       needleBPivot,
       needleAMat,
       needleBMat,
+      gaugeRingAMat,
+      gaugeRingBMat,
       dialPivot,
       dialMat,
       flowBeadsA,
@@ -993,6 +1143,8 @@ function startRenderLoop() {
       !needleBPivot ||
       !needleAMat ||
       !needleBMat ||
+      !gaugeRingAMat ||
+      !gaugeRingBMat ||
       !dialPivot ||
       !dialMat ||
       !curveA ||
@@ -1054,10 +1206,18 @@ function startRenderLoop() {
       needleAPivot.rotation.z = radA;
       needleBPivot.rotation.z = radB;
 
-      needleAMat.color.set(inst.isAOpen ? "#34d399" : "#38bdf8");
-      needleAMat.emissive.set(inst.isAOpen ? "#10b981" : "#0284c7");
-      needleBMat.color.set(inst.isBOpen ? "#34d399" : "#38bdf8");
-      needleBMat.emissive.set(inst.isBOpen ? "#10b981" : "#0284c7");
+      needleAMat.color.set(inst.isAOpen ? "#059669" : "#dc2626");
+      needleAMat.emissive.set(inst.isAOpen ? "#047857" : "#b91c1c");
+      needleBMat.color.set(inst.isBOpen ? "#059669" : "#dc2626");
+      needleBMat.emissive.set(inst.isBOpen ? "#047857" : "#b91c1c");
+
+      gaugeRingAMat.color.set(inst.isAOpen ? "#34d399" : "#94a3b8");
+      gaugeRingAMat.emissive.set(inst.isAOpen ? "#10b981" : "#000000");
+      gaugeRingAMat.emissiveIntensity = inst.isAOpen ? 0.85 : 0;
+
+      gaugeRingBMat.color.set(inst.isBOpen ? "#34d399" : "#94a3b8");
+      gaugeRingBMat.emissive.set(inst.isBOpen ? "#10b981" : "#000000");
+      gaugeRingBMat.emissiveIntensity = inst.isBOpen ? 0.85 : 0;
 
       // 중앙 셀렉터 다이얼 방향 (좌측 A 공급=+42deg, 우측 B 공급=-42deg, 동시=0deg, 차단=180deg)
       if (inst.isAOpen && !inst.isBOpen) {
