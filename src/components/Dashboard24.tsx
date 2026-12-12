@@ -243,7 +243,21 @@ export default function Dashboard24() {
         showToast("🚫 가상 데이터 OFF — 이제 가상 수치 없이 실제 PLC 수신만 대기합니다.");
       } else {
         if (!wsConnected) {
-          setChannels(INITIAL_CHANNELS);
+          setChannels((curr) =>
+            curr.map((c) => {
+              const init = INITIAL_CHANNELS.find((ic) => ic.id === c.id);
+              if (!init) return c;
+              return {
+                ...c,
+                rawBar: init.rawBar,
+                pressureBar: init.pressureBar,
+                valveState: init.valveState,
+                status: init.status,
+                faultReason: init.faultReason,
+                remainingText: init.remainingText,
+              };
+            })
+          );
         }
         showToast("🧪 가상 데이터 ON — 데모 시뮬레이션 모드가 켜졌습니다.");
       }
