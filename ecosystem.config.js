@@ -15,7 +15,7 @@ module.exports = {
       max_memory_restart: "500M",
       env: {
         NODE_ENV: "production",
-        PLC_IP: "192.168.0.50",
+        PLC_IP: "192.168.20.2",
         PLC_PROTOCOL: "MODBUS",
         PLC_MODBUS_PORT: 502,
         PLC_XGT_PORT: 2004,

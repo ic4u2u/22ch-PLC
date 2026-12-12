@@ -30,7 +30,7 @@ if exist "%~dp0.env.local" (
     if "%%a"=="PLC_MODBUS_PORT" set "ENV_PLC_MODBUS_PORT=%%b"
   )
 )
-if "%ENV_PLC_IP%"=="" set "ENV_PLC_IP=192.168.1.10"
+if "%ENV_PLC_IP%"=="" set "ENV_PLC_IP=192.168.20.2"
 if "%ENV_PLC_XGT_PORT%"=="" set "ENV_PLC_XGT_PORT=2004"
 if "%ENV_PLC_MODBUS_PORT%"=="" set "ENV_PLC_MODBUS_PORT=502"
 

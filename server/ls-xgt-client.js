@@ -20,12 +20,12 @@ function formatKstTimestamp() {
 class LsXgtClient {
   /**
    * @param {object} options
-   * @param {string} options.host PLC IP 주소 (기본: 192.168.0.50)
+   * @param {string} options.host PLC IP 주소 (기본: 192.168.20.2)
    * @param {number} options.port XGT 전용 프로토콜 포트 (기본: 2004)
    * @param {number} options.timeoutMs 응답 대기 제한시간 (기본: 1500ms)
    */
   constructor(options = {}) {
-    this.host = options.host || process.env.PLC_IP || "192.168.0.50";
+    this.host = options.host || process.env.PLC_IP || "192.168.20.2";
     this.port = Number(options.port || process.env.PLC_XGT_PORT || 2004);
     this.timeoutMs = options.timeoutMs || 1500;
     this.socket = null;

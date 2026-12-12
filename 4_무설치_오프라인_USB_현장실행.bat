@@ -64,7 +64,7 @@ if "%RUN_MODE%"=="2" (
     set "PLC_XGT_PORT=2004"
     set "SHOW_PORT=2004"
   )
-  set "ENV_PLC_IP=192.168.1.10"
+  set "ENV_PLC_IP=192.168.20.2"
   if exist "%~dp0.env.local" (
     for /f "usebackq tokens=1,* delims==" %%a in ("%~dp0.env.local") do (
       if "%%a"=="PLC_IP" if not "%%b"=="" set "ENV_PLC_IP=%%b"
