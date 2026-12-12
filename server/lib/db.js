@@ -164,6 +164,7 @@ function createDefaultChannelConfigs() {
       calibrationOffset: 0.0,
       pinX: side === "A" ? gas.pinAX : gas.pinBX,
       pinY: side === "A" ? gas.pinAY : gas.pinBY,
+      operationStatus: "NORMAL", // 소진경보(단독) 모드의 실린더 운영 상태: 정상운영
     };
   });
 }
@@ -268,6 +269,12 @@ function initDatabase() {
     }
 
     // [안전 보정 마이그레이션] 구 순서(1번!=N2(N5)) 또는 아세틸렌(10번 뱅크) 임계치 미적용 시 새 표준 순서 및 교체압력(7bar/아세틸렌 5bar)으로 자동 보정 (영점 보정값 보존)
+    //  ★ 임계치 자동 덮어쓰기는 "최초 1회"만 실행합니다. (acetylene_threshold_migrated_v1 플래그)
+    //    기존에는 매 시작 시 savedChs[18].maxBar > 30 이면 CH-19/20을 25/8/5로 강제 덮어써,
+    //    사용자가 저장한 임계값(예: 25 → 90)이 SW 재시작 때 25로 원복되는 문제가 있었습니다.
+    const thresholdMigrationDone = Boolean(
+      getSettingStmt.get("acetylene_threshold_migrated_v1")
+    );
     try {
       const savedChs = JSON.parse(getSettingStmt.get("channel_configs").value);
       const isLegacyOrder =
@@ -280,7 +287,16 @@ function initDatabase() {
           calibrationOffset: Number(savedChs[idx]?.calibrationOffset || 0.0),
         }));
         upsertSettingStmt.run("channel_configs", JSON.stringify(migratedChs));
-      } else if (Array.isArray(savedChs) && savedChs[18] && Number(savedChs[18].maxBar) > 30) {
+      } else if (
+        !thresholdMigrationDone &&
+        Array.isArray(savedChs) &&
+        savedChs[18] &&
+        Number(savedChs[18].maxBar) > 30 &&
+        // 구 버전의 일반 고압가스 기본값(150/35/7)이 아세틸렌 뱅크에 그대로 남아 있는 경우에만 보정
+        // (사용자가 직접 입력해 저장한 임계값은 건드리지 않음)
+        Number(savedChs[18].dangerBar) >= 7 &&
+        Number(savedChs[18].warnBar) >= 30
+      ) {
         const patchedChs = savedChs.map((ch) =>
           ch.id === 19 || ch.id === 20
             ? { ...ch, maxBar: 25.0, warnBar: 8.0, dangerBar: 5.0 }
@@ -302,7 +318,14 @@ function initDatabase() {
             activeSide: savedBks[idx]?.activeSide ?? defBk.activeSide,
           }));
           upsertSettingStmt.run("bank_configs", JSON.stringify(migratedBks));
-        } else if (Array.isArray(savedBks) && savedBks[9] && Number(savedBks[9].switchPressureBar) > 10) {
+        } else if (
+          !thresholdMigrationDone &&
+          Array.isArray(savedBks) &&
+          savedBks[9] &&
+          Number(savedBks[9].switchPressureBar) > 10 &&
+          // 구 버전 일반 기본값(교체 7bar/예고 35bar)이 남아 있는 경우에만 보정
+          Number(savedBks[9].warnPressureBar) >= 20
+        ) {
           const patchedBks = savedBks.map((bk) =>
             bk.bankNumber === 10
               ? { ...bk, switchPressureBar: 5.0, hysteresisBar: 1.0, warnPressureBar: 8.0 }
@@ -312,6 +335,14 @@ function initDatabase() {
         }
       }
     } catch {}
+  }
+
+  // 최초 1회 마이그레이션 완료 표시 (이후 사용자가 저장한 임계값은 재시작해도 그대로 유지)
+  if (!getSettingStmt.get("acetylene_threshold_migrated_v1")) {
+    upsertSettingStmt.run(
+      "acetylene_threshold_migrated_v1",
+      JSON.stringify({ migratedAt: new Date().toISOString() })
+    );
   }
 
   if (!getSettingStmt.get("floorplan_bg")) {

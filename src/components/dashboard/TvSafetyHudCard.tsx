@@ -13,7 +13,9 @@ import {
   PressureUnit,
   formatChannelCode,
   formatPressureByUnit,
+  getCylinderOperationStatus,
   getUnitLabel,
+  isChannelDepleted,
 } from "./types";
 
 interface TvSafetyHudCardProps {
@@ -35,18 +37,34 @@ export default function TvSafetyHudCard({
 }: TvSafetyHudCardProps) {
   const unitLabel = getUnitLabel(unit);
 
-  const supplyCount = channels.filter((c) => c.valveState === 0).length;
-  const faultChannels = channels.filter((c) => c.status === "SENSOR_FAULT");
-  const warnCount = channels.filter((c) => c.status === "WARN").length;
+  // 점검중·사용안함(소진경보 단독) 실린더는 가동·알람 집계에서 제외
+  const isOutOfService = (c: ChannelData) =>
+    getCylinderOperationStatus(
+      c,
+      c.depletionAlarmMode === "PLC_LINKED" ? "PLC_LINKED" : "STANDALONE"
+    ) !== "NORMAL";
+  const supplyCount = channels.filter(
+    (c) => c.valveState === 0 && !isOutOfService(c)
+  ).length;
+  const faultChannels = channels.filter(
+    (c) => c.status === "SENSOR_FAULT" && !isOutOfService(c)
+  );
+  const warnCount = channels.filter((c) => c.status === "WARN" && !isOutOfService(c)).length;
   const attentionChannels = channels.filter(
     (c) =>
-      c.status === "DANGER" ||
-      c.status === "SENSOR_FAULT" ||
-      (c.valveState === 1 && c.pressureBar <= (c.dangerBar || 15))
+      !isOutOfService(c) &&
+      (c.status === "DANGER" ||
+        c.status === "SENSOR_FAULT" ||
+        (c.valveState === 1 &&
+          isChannelDepleted(
+            c,
+            c.depletionAlarmMode === "PLC_LINKED" ? "PLC_LINKED" : "STANDALONE"
+          )))
   );
   const standbyOkCount = channels.filter(
     (c) =>
       c.valveState === 1 &&
+      !isOutOfService(c) &&
       c.status !== "SENSOR_FAULT" &&
       c.status !== "DANGER" &&
       c.pressureBar > (c.dangerBar || 15)

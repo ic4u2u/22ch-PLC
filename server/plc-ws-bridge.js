@@ -624,11 +624,12 @@ wss.on("connection", (ws, req) => {
   );
 
   // 관리자 세션 토큰 필수 검증 명령 목록
+  // 관리자 PIN 잠금이 필요한 위험·설비 제어 명령만 보호합니다.
+  // ※ UPDATE_CHANNEL_CONFIG / UPDATE_BANK_CONFIG(임계값·영점 보정·뱅크 설정 저장)는
+  //    화면 조회 중 상시 수정할 수 있어야 하므로 PIN 잠금 대상에서 제외했습니다. (SQLite 설정 저장만 수행)
   const PROTECTED_COMMANDS = new Set([
     "SET_VALVE",
     "SET_SUPPLY_SWITCH",
-    "UPDATE_CHANNEL_CONFIG",
-    "UPDATE_BANK_CONFIG",
     "UPDATE_CONTROLLER_CONFIG",
     "SAVE_FA_PRESET",
     "RESTORE_FA_PRESET",

@@ -13,7 +13,9 @@ import React, { useEffect, useRef } from "react";
 import * as THREE from "three";
 import {
   ChannelData,
+  CylinderOperationStatus,
   DepletionAlarmMode,
+  getCylinderOperationStatus,
   getGasPhysicsMeta,
   isChannelDepleted,
 } from "./types";
@@ -34,6 +36,8 @@ interface BankAssemblyInstance {
   isBWarn: boolean;
   isAEmpty: boolean;
   isBEmpty: boolean;
+  opA: CylinderOperationStatus;
+  opB: CylinderOperationStatus;
 }
 
 interface CylinderRig {
@@ -82,6 +86,29 @@ interface SharedAssemblyEngine {
 
 const RENDER_W = 280;
 const RENDER_H = 260;
+
+// 카메라 프레이밍(0 ~ 4.45 units) — 실린더·레귤레이터·출구 배관이 캔버스 안에 잘리지 않고 꽉 차도록 정렬
+const CAM_Y = 2.22;
+const CAM_Z = 8.04;
+const CAM_FOV = 31;
+const PX_PER_UNIT = RENDER_H / 2 / (CAM_Z * Math.tan((CAM_FOV * Math.PI) / 360));
+
+/** 월드 좌표(x, y)를 캔버스 픽셀 좌표로 투영 (3D 오버레이·2D 폴백 공통) */
+function pxX(x: number): number {
+  return RENDER_W / 2 + x * PX_PER_UNIT;
+}
+function pxY(y: number): number {
+  return RENDER_H / 2 - (y - CAM_Y) * PX_PER_UNIT;
+}
+
+// 실린더·레귤레이터 기본 치수 (캔버스를 꽉 채우는 비율)
+const CYL_X = 1.0; // A/B 실린더 중심 좌우 오프셋
+const CYL_R = 0.55; // 실린더 반지름
+const CYL_BODY_BOTTOM = 0.12;
+const CYL_BODY_HEIGHT = 1.7;
+const REG_Y = 3.5;
+const REG_W = 3.0;
+const REG_H = 0.74;
 
 let engine: SharedAssemblyEngine | null = null;
 let instanceSeq = 1;
@@ -137,17 +164,17 @@ function buildCylinderRig(scene: THREE.Scene, xOffset: number): CylinderRig {
   });
 
   const bodyMesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.46, 0.46, 1.48, 28, 1, false),
+    new THREE.CylinderGeometry(CYL_R, CYL_R, CYL_BODY_HEIGHT, 32, 1, false),
     outerMat
   );
-  bodyMesh.position.y = 0.86;
+  bodyMesh.position.y = CYL_BODY_BOTTOM + CYL_BODY_HEIGHT / 2;
   group.add(bodyMesh);
 
   const domeMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(0.46, 28, 16, 0, Math.PI * 2, 0, Math.PI / 2),
+    new THREE.SphereGeometry(CYL_R, 32, 18, 0, Math.PI * 2, 0, Math.PI / 2),
     outerMat
   );
-  domeMesh.position.y = 1.6;
+  domeMesh.position.y = CYL_BODY_BOTTOM + CYL_BODY_HEIGHT;
   group.add(domeMesh);
 
   // 내부 가스 잔량 발광 코어
@@ -159,10 +186,10 @@ function buildCylinderRig(scene: THREE.Scene, xOffset: number): CylinderRig {
     metalness: 0.15,
   });
   const fillMesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.39, 0.39, 1.0, 24),
+    new THREE.CylinderGeometry(CYL_R - 0.07, CYL_R - 0.07, 1.0, 26),
     fillMat
   );
-  fillMesh.position.y = 0.63;
+  fillMesh.position.y = CYL_BODY_BOTTOM + 0.02 + 0.5;
   group.add(fillMesh);
 
   // 하단 바닥 링
@@ -174,11 +201,11 @@ function buildCylinderRig(scene: THREE.Scene, xOffset: number): CylinderRig {
     metalness: 0.5,
   });
   const ringMesh = new THREE.Mesh(
-    new THREE.TorusGeometry(0.5, 0.045, 12, 32),
+    new THREE.TorusGeometry(CYL_R + 0.04, 0.05, 12, 36),
     ringMat
   );
   ringMesh.rotation.x = Math.PI / 2;
-  ringMesh.position.y = 0.11;
+  ringMesh.position.y = CYL_BODY_BOTTOM - 0.01;
   group.add(ringMesh);
 
   // 상단 넥 & 황동 밸브 바디
@@ -190,7 +217,7 @@ function buildCylinderRig(scene: THREE.Scene, xOffset: number): CylinderRig {
       roughness: 0.22,
     })
   );
-  neckMesh.position.y = 2.09;
+  neckMesh.position.y = CYL_BODY_BOTTOM + CYL_BODY_HEIGHT + CYL_R + 0.03; // 용기 어깨 위 넥
   group.add(neckMesh);
 
   const brassMat = new THREE.MeshStandardMaterial({
@@ -204,7 +231,7 @@ function buildCylinderRig(scene: THREE.Scene, xOffset: number): CylinderRig {
     new THREE.CylinderGeometry(0.06, 0.06, 0.18, 16),
     brassMat
   );
-  valveStem.position.y = 2.24;
+  valveStem.position.y = CYL_BODY_BOTTOM + CYL_BODY_HEIGHT + CYL_R + 0.18;
   group.add(valveStem);
 
   // 밸브 핸드휠
@@ -220,7 +247,7 @@ function buildCylinderRig(scene: THREE.Scene, xOffset: number): CylinderRig {
     wheelMat
   );
   wheelMesh.rotation.x = Math.PI / 2;
-  wheelMesh.position.y = 2.34;
+  wheelMesh.position.y = CYL_BODY_BOTTOM + CYL_BODY_HEIGHT + CYL_R + 0.28;
   group.add(wheelMesh);
 
   // 내부 기포 파티클 (공급 중일 때 상승)
@@ -275,9 +302,9 @@ function getOrCreateSharedEngine(): SharedAssemblyEngine | null {
     renderer.setClearColor(0x000000, 0);
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(31, RENDER_W / RENDER_H, 0.1, 35);
-    camera.position.set(0, 2.02, 7.25);
-    camera.lookAt(0, 1.92, 0);
+    const camera = new THREE.PerspectiveCamera(CAM_FOV, RENDER_W / RENDER_H, 0.1, 40);
+    camera.position.set(0, CAM_Y, CAM_Z);
+    camera.lookAt(0, CAM_Y, 0);
 
     // 스튜디오 3점 조명
     const ambient = new THREE.AmbientLight(0xdbeafe, 1.25);
@@ -292,12 +319,12 @@ function getOrCreateSharedEngine(): SharedAssemblyEngine | null {
     scene.add(rimLight);
 
     // 1. 좌(A)·우(B) 실린더 2기 생성
-    const cylA = buildCylinderRig(scene, -0.78);
-    const cylB = buildCylinderRig(scene, 0.78);
+    const cylA = buildCylinderRig(scene, -CYL_X);
+    const cylB = buildCylinderRig(scene, CYL_X);
 
     // 2. 상단 자동절체 레귤레이터 본체 (y: 3.18)
     const regGroup = new THREE.Group();
-    regGroup.position.set(0, 3.18, 0);
+    regGroup.position.set(0, REG_Y, 0);
     scene.add(regGroup);
 
     const regBodyMat = new THREE.MeshStandardMaterial({
@@ -306,14 +333,14 @@ function getOrCreateSharedEngine(): SharedAssemblyEngine | null {
       roughness: 0.28,
     });
     const regBody = new THREE.Mesh(
-      new THREE.BoxGeometry(2.12, 0.68, 0.34),
+      new THREE.BoxGeometry(REG_W, REG_H, 0.34),
       regBodyMat
     );
     regGroup.add(regBody);
 
     // 레귤레이터 전면 메탈 프레임 테두리
     const regFrame = new THREE.Mesh(
-      new THREE.BoxGeometry(2.18, 0.74, 0.24),
+      new THREE.BoxGeometry(REG_W + 0.08, REG_H + 0.08, 0.24),
       new THREE.MeshStandardMaterial({
         color: 0x475569,
         metalness: 0.85,
@@ -396,8 +423,8 @@ function getOrCreateSharedEngine(): SharedAssemblyEngine | null {
       return { needlePivot, needleMat };
     };
 
-    const gaugeA = createGauge(-0.62);
-    const gaugeB = createGauge(0.62);
+    const gaugeA = createGauge(-0.85);
+    const gaugeB = createGauge(0.85);
 
     // 중앙 자동절체 셀렉터 다이얼 (공급 방향 지시)
     const dialGroup = new THREE.Group();
@@ -434,22 +461,23 @@ function getOrCreateSharedEngine(): SharedAssemblyEngine | null {
     dialPivot.add(dialPointer);
 
     // 3. 3D 스테인리스/네온 배관(Pipe) 경로: 실린더 밸브 -> 레귤레이터 -> 공정 출구
+    const valveTopY = CYL_BODY_BOTTOM + CYL_BODY_HEIGHT + CYL_R + 0.18;
     const curveA = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.78, 2.24, 0),
-      new THREE.Vector3(-1.14, 2.34, 0),
-      new THREE.Vector3(-1.14, 2.74, 0),
-      new THREE.Vector3(-0.68, 2.86, 0),
+      new THREE.Vector3(-CYL_X, valveTopY, 0),
+      new THREE.Vector3(-(CYL_X + 0.45), valveTopY + 0.1, 0),
+      new THREE.Vector3(-(CYL_X + 0.45), REG_Y - 0.42, 0),
+      new THREE.Vector3(-0.92, REG_Y - 0.3, 0),
     ]);
     const curveB = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0.78, 2.24, 0),
-      new THREE.Vector3(1.14, 2.34, 0),
-      new THREE.Vector3(1.14, 2.74, 0),
-      new THREE.Vector3(0.68, 2.86, 0),
+      new THREE.Vector3(CYL_X, valveTopY, 0),
+      new THREE.Vector3(CYL_X + 0.45, valveTopY + 0.1, 0),
+      new THREE.Vector3(CYL_X + 0.45, REG_Y - 0.42, 0),
+      new THREE.Vector3(0.92, REG_Y - 0.3, 0),
     ]);
     const curveOut = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 3.52, 0),
-      new THREE.Vector3(0, 3.84, 0),
-      new THREE.Vector3(0, 4.08, 0),
+      new THREE.Vector3(0, REG_Y + REG_H / 2, 0),
+      new THREE.Vector3(0, REG_Y + REG_H / 2 + 0.2, 0),
+      new THREE.Vector3(0, REG_Y + REG_H / 2 + 0.4, 0),
     ]);
 
     const pipeAMat = new THREE.MeshStandardMaterial({
@@ -492,7 +520,7 @@ function getOrCreateSharedEngine(): SharedAssemblyEngine | null {
       new THREE.ConeGeometry(0.1, 0.18, 16),
       pipeOutMat
     );
-    outArrow.position.set(0, 4.14, 0);
+    outArrow.position.set(0, REG_Y + REG_H / 2 + 0.46, 0);
     scene.add(outArrow);
 
     // 배관 내부를 따라 흐르는 슬림 유선형 가스 스트림(캡슐)
@@ -576,8 +604,12 @@ function resolveColor(
   isFault: boolean,
   isWarn: boolean,
   isEmpty: boolean,
-  gasColor: string
+  gasColor: string,
+  opStatus: CylinderOperationStatus = "NORMAL"
 ) {
+  // 소진경보(단독) 운영 상태: 사용안함은 무채색, 점검중은 보라색으로 표시
+  if (opStatus === "UNUSED") return new THREE.Color("#475569");
+  if (opStatus === "MAINTENANCE") return new THREE.Color("#a855f7");
   if (isDanger || isEmpty) return new THREE.Color("#f43f5e");
   if (isFault) return new THREE.Color("#a855f7");
   if (isWarn) return new THREE.Color("#f59e0b");
@@ -593,9 +625,9 @@ function updateCylinderRig(
   animTime: number
 ) {
   const safePct = Math.max(0.03, Math.min(1, pct / 100));
-  const fillHeight = Math.max(0.06, safePct * 1.44);
+  const fillHeight = Math.max(0.08, safePct * (CYL_BODY_HEIGHT - 0.06));
   rig.fillMesh.scale.y = fillHeight;
-  rig.fillMesh.position.y = 0.13 + fillHeight / 2;
+  rig.fillMesh.position.y = CYL_BODY_BOTTOM + 0.02 + fillHeight / 2;
 
   rig.fillMat.color.copy(color);
   rig.fillMat.emissive.copy(color);
@@ -630,8 +662,8 @@ function updateCylinderRig(
   }
 
   // 기포 파티클: 공급중일 때만 아래->위로 상승
-  const maxY = 1.92;
-  const minY = 0.22;
+  const maxY = CYL_BODY_BOTTOM + CYL_BODY_HEIGHT - 0.06;
+  const minY = CYL_BODY_BOTTOM + 0.1;
   rig.particles.forEach((p, idx) => {
     if (!isOpen) {
       p.visible = false;
@@ -677,48 +709,72 @@ function drawOverlayHud(
 ) {
   const drawCylinderBadge = (
     cx: number,
-    pct: number,
+    badgeY: number,
+    text: string,
     isOpen: boolean,
-    isAlert: boolean
+    isAlert: boolean,
+    opStatus: CylinderOperationStatus
   ) => {
-    // 1. 실린더 내부 % 캡슐 (y ~ 152)
-    const capW = 54;
-    const capH = 24;
+    const capW = 58;
+    const capH = 26;
     const capX = cx - capW / 2;
-    const capY = 148;
+    const capY = badgeY - capH / 2;
 
     ctx.save();
     ctx.beginPath();
-    ctx.roundRect(capX, capY, capW, capH, 7);
-    ctx.fillStyle = "rgba(4, 10, 22, 0.82)";
+    ctx.roundRect(capX, capY, capW, capH, 8);
+    ctx.fillStyle = opStatus === "NORMAL" ? "rgba(4, 10, 22, 0.82)" : "rgba(10, 14, 24, 0.88)";
     ctx.fill();
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = isAlert
-      ? "rgba(251, 113, 133, 0.9)"
-      : isOpen
-        ? "rgba(52, 211, 153, 0.9)"
-        : "rgba(148, 163, 184, 0.45)";
+    ctx.lineWidth = 2;
+    ctx.strokeStyle =
+      opStatus === "UNUSED"
+        ? "rgba(148, 163, 184, 0.75)"
+        : opStatus === "MAINTENANCE"
+          ? "rgba(192, 132, 252, 0.95)"
+          : isAlert
+            ? "rgba(251, 113, 133, 0.95)"
+            : isOpen
+              ? "rgba(52, 211, 153, 0.9)"
+              : "rgba(148, 163, 184, 0.5)";
     ctx.stroke();
 
-    ctx.font = "900 13px ui-monospace, SFMono-Regular, Menlo, monospace";
+    const isText = text.length > 1;
+    ctx.font = isText
+      ? "900 16px ui-sans-serif, system-ui, 'Malgun Gothic', sans-serif"
+      : "900 18px ui-monospace, SFMono-Regular, Menlo, monospace";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillStyle = isAlert ? "#fda4af" : "#ffffff";
-    ctx.fillText(`${Math.round(pct)}%`, cx, capY + capH / 2 + 0.5);
+    ctx.fillStyle =
+      opStatus === "UNUSED"
+        ? "#cbd5e1"
+        : opStatus === "MAINTENANCE"
+          ? "#e9d5ff"
+          : isAlert
+            ? "#fda4af"
+            : "#ffffff";
+    ctx.fillText(text, cx, capY + capH / 2 + 1);
     ctx.restore();
   };
 
+  const badgeY = pxY(1.35);
+  const opText = (op: CylinderOperationStatus, pct: number) =>
+    op === "UNUSED" ? "미사용" : op === "MAINTENANCE" ? "점검" : `${Math.round(pct)}%`;
+
   drawCylinderBadge(
-    94,
-    inst.pctA,
+    pxX(-CYL_X),
+    badgeY,
+    opText(inst.opA, inst.pctA),
     inst.isAOpen,
-    inst.isADanger || inst.isAFault || inst.isAEmpty
+    inst.isADanger || inst.isAFault || inst.isAEmpty,
+    inst.opA
   );
   drawCylinderBadge(
-    186,
-    inst.pctB,
+    pxX(CYL_X),
+    badgeY,
+    opText(inst.opB, inst.pctB),
     inst.isBOpen,
-    inst.isBDanger || inst.isBFault || inst.isBEmpty
+    inst.isBDanger || inst.isBFault || inst.isBEmpty,
+    inst.opB
   );
 }
 
@@ -729,45 +785,49 @@ function draw2DFallback(
 ) {
   ctx.clearRect(0, 0, RENDER_W, RENDER_H);
 
-  // 상단 레귤레이터 패널
+  const valveTopY = CYL_BODY_BOTTOM + CYL_BODY_HEIGHT + CYL_R + 0.1;
+  const regTopPx = pxY(REG_Y + REG_H / 2);
+  const regBottomPx = pxY(REG_Y - REG_H / 2);
+  const regLeftPx = pxX(-REG_W / 2);
+  const regRightPx = pxX(REG_W / 2);
+  const gaugeY = pxY(REG_Y + 0.04);
+
   ctx.save();
+
+  // 상단 레귤레이터 패널
   ctx.beginPath();
-  ctx.roundRect(72, 34, 136, 44, 8);
+  ctx.roundRect(regLeftPx, regTopPx, regRightPx - regLeftPx, regBottomPx - regTopPx, 8);
   ctx.fillStyle = "#1e293b";
   ctx.fill();
   ctx.lineWidth = 2;
   ctx.strokeStyle = "#475569";
   ctx.stroke();
 
-  // 좌우 배관
-  ctx.lineWidth = 4;
-  ctx.strokeStyle = inst.isAOpen ? "#10b981" : "#475569";
-  ctx.beginPath();
-  ctx.moveTo(94, 110);
-  ctx.lineTo(72, 102);
-  ctx.lineTo(72, 78);
-  ctx.lineTo(98, 78);
-  ctx.stroke();
-
-  ctx.strokeStyle = inst.isBOpen ? "#10b981" : "#475569";
-  ctx.beginPath();
-  ctx.moveTo(186, 110);
-  ctx.lineTo(208, 102);
-  ctx.lineTo(208, 78);
-  ctx.lineTo(182, 78);
-  ctx.stroke();
+  // 좌우 배관 (실린더 밸브 → 레귤레이터)
+  const drawPipe = (xSide: number, isOpen: boolean) => {
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = isOpen ? "#10b981" : "#475569";
+    ctx.beginPath();
+    ctx.moveTo(pxX(xSide * CYL_X), pxY(valveTopY));
+    ctx.lineTo(pxX(xSide * (CYL_X + 0.45)), pxY(valveTopY + 0.1));
+    ctx.lineTo(pxX(xSide * (CYL_X + 0.45)), pxY(REG_Y - 0.42));
+    ctx.lineTo(pxX(xSide * 0.92), regBottomPx);
+    ctx.stroke();
+  };
+  drawPipe(-1, inst.isAOpen);
+  drawPipe(1, inst.isBOpen);
 
   // 출구 배관
   ctx.strokeStyle = inst.isAOpen || inst.isBOpen ? "#38bdf8" : "#475569";
   ctx.beginPath();
-  ctx.moveTo(140, 34);
-  ctx.lineTo(140, 10);
+  ctx.moveTo(pxX(0), regTopPx);
+  ctx.lineTo(pxX(0), pxY(REG_Y + REG_H / 2 + 0.34));
   ctx.stroke();
 
   // 게이지 바늘
   const drawGauge = (gx: number, pct: number, active: boolean) => {
     ctx.beginPath();
-    ctx.arc(gx, 56, 14, 0, Math.PI * 2);
+    ctx.arc(gx, gaugeY, 0.3 * PX_PER_UNIT, 0, Math.PI * 2);
     ctx.fillStyle = "#090f1d";
     ctx.fill();
     ctx.lineWidth = 2;
@@ -776,56 +836,81 @@ function draw2DFallback(
 
     const angle = (-125 + (pct / 100) * 250) * (Math.PI / 180);
     ctx.beginPath();
-    ctx.moveTo(gx, 56);
-    ctx.lineTo(gx + Math.sin(angle) * 10, 56 - Math.cos(angle) * 10);
+    ctx.moveTo(gx, gaugeY);
+    ctx.lineTo(gx + Math.sin(angle) * 0.22 * PX_PER_UNIT, gaugeY - Math.cos(angle) * 0.22 * PX_PER_UNIT);
     ctx.strokeStyle = active ? "#34d399" : "#38bdf8";
     ctx.stroke();
   };
 
-  drawGauge(100, inst.pctA, inst.isAOpen);
-  drawGauge(180, inst.pctB, inst.isBOpen);
+  drawGauge(pxX(-0.85), inst.pctA, inst.isAOpen);
+  drawGauge(pxX(0.85), inst.pctB, inst.isBOpen);
 
   // 중앙 셀렉터
   ctx.beginPath();
-  ctx.arc(140, 56, 12, 0, Math.PI * 2);
+  ctx.arc(pxX(0), gaugeY, 0.22 * PX_PER_UNIT, 0, Math.PI * 2);
   ctx.fillStyle = "#0284c7";
   ctx.fill();
-  const dialAngle = inst.isAOpen && !inst.isBOpen ? -0.75 : inst.isBOpen && !inst.isAOpen ? 0.75 : 0;
+  const dialAngle =
+    inst.isAOpen && !inst.isBOpen ? -0.75 : inst.isBOpen && !inst.isAOpen ? 0.75 : 0;
   ctx.beginPath();
-  ctx.moveTo(140, 56);
-  ctx.lineTo(140 + Math.sin(dialAngle) * 10, 56 - Math.cos(dialAngle) * 10);
+  ctx.moveTo(pxX(0), gaugeY);
+  ctx.lineTo(pxX(0) + Math.sin(dialAngle) * 0.16 * PX_PER_UNIT, gaugeY - Math.cos(dialAngle) * 0.16 * PX_PER_UNIT);
   ctx.strokeStyle = "#34d399";
   ctx.lineWidth = 3;
   ctx.stroke();
 
   // 실린더 2기
-  const drawCyl = (cx: number, pct: number, open: boolean, alert: boolean) => {
-    const col = alert ? "#f43f5e" : inst.gasColor || "#38bdf8";
+  const drawCyl = (
+    cx: number,
+    pct: number,
+    open: boolean,
+    alert: boolean,
+    opStatus: CylinderOperationStatus
+  ) => {
+    const w = CYL_R * 2 * PX_PER_UNIT;
+    const topPx = pxY(CYL_BODY_BOTTOM + CYL_BODY_HEIGHT);
+    const bottomPx = pxY(CYL_BODY_BOTTOM);
+    const col =
+      opStatus === "UNUSED"
+        ? "#475569"
+        : opStatus === "MAINTENANCE"
+          ? "#a855f7"
+          : alert
+            ? "#f43f5e"
+            : inst.gasColor || "#38bdf8";
+
     ctx.beginPath();
-    ctx.roundRect(cx - 26, 114, 52, 114, [24, 24, 6, 6]);
+    ctx.roundRect(cx - w / 2, topPx, w, bottomPx - topPx, [Math.min(28, w / 2), Math.min(28, w / 2), 6, 6]);
     ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
     ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = open ? "#10b981" : "rgba(148,163,184,0.45)";
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle =
+      opStatus === "UNUSED"
+        ? "rgba(148,163,184,0.45)"
+        : opStatus === "MAINTENANCE"
+          ? "#c084fc"
+          : open
+            ? "#10b981"
+            : "rgba(148,163,184,0.45)";
     ctx.stroke();
 
-    const h = Math.max(8, (pct / 100) * 96);
+    const h = Math.max(8, (pct / 100) * (bottomPx - topPx - 6));
     ctx.beginPath();
-    ctx.roundRect(cx - 21, 224 - h, 42, h, 4);
+    ctx.roundRect(cx - w / 2 + 5, bottomPx - 3 - h, w - 10, h, 5);
     ctx.fillStyle = col;
     ctx.fill();
 
-    if (open) {
+    if (open && opStatus === "NORMAL") {
       const p = (animTime * 0.8) % 1;
       ctx.beginPath();
-      ctx.arc(cx, 215 - p * 85, 3, 0, Math.PI * 2);
+      ctx.arc(cx, bottomPx - 10 - p * (bottomPx - topPx - 20), 3.2, 0, Math.PI * 2);
       ctx.fillStyle = "#ffffff";
       ctx.fill();
     }
   };
 
-  drawCyl(94, inst.pctA, inst.isAOpen, inst.isADanger || inst.isAEmpty);
-  drawCyl(186, inst.pctB, inst.isBOpen, inst.isBDanger || inst.isBEmpty);
+  drawCyl(pxX(-CYL_X), inst.pctA, inst.isAOpen, inst.isADanger || inst.isAEmpty, inst.opA);
+  drawCyl(pxX(CYL_X), inst.pctB, inst.isBOpen, inst.isBDanger || inst.isBEmpty, inst.opB);
   ctx.restore();
 
   drawOverlayHud(ctx, inst);
@@ -930,33 +1015,39 @@ function startRenderLoop() {
         inst.isAFault,
         inst.isAWarn,
         inst.isAEmpty,
-        inst.gasColor
+        inst.gasColor,
+        inst.opA
       );
       const colB = resolveColor(
         inst.isBDanger,
         inst.isBFault,
         inst.isBWarn,
         inst.isBEmpty,
-        inst.gasColor
+        inst.gasColor,
+        inst.opB
       );
+
+      const aInService = inst.opA === "NORMAL";
+      const bInService = inst.opB === "NORMAL";
 
       updateCylinderRig(
         cylA,
         inst.pctA,
         colA,
-        inst.isAOpen,
-        inst.isADanger || inst.isAFault || inst.isAEmpty,
+        inst.isAOpen && aInService,
+        aInService && (inst.isADanger || inst.isAFault || inst.isAEmpty),
         engine!.animTime
       );
       updateCylinderRig(
         cylB,
         inst.pctB,
         colB,
-        inst.isBOpen,
-        inst.isBDanger || inst.isBFault || inst.isBEmpty,
+        inst.isBOpen && bInService,
+        bInService && (inst.isBDanger || inst.isBFault || inst.isBEmpty),
         engine!.animTime
       );
 
+      // 배관 발광: 점검중·사용안함 실린더 라인은 공급중으로 표시하지 않음
       // 압력 게이지 바늘 회전 (0% = +125deg, 100% = -125deg)
       const radA = ((125 - (Math.max(0, Math.min(100, inst.pctA)) / 100) * 250) * Math.PI) / 180;
       const radB = ((125 - (Math.max(0, Math.min(100, inst.pctB)) / 100) * 250) * Math.PI) / 180;
@@ -1016,7 +1107,7 @@ function startRenderLoop() {
         pipeBMat.depthWrite = true;
       }
 
-      const anySupply = inst.isAOpen || inst.isBOpen;
+      const anySupply = (inst.isAOpen && aInService) || (inst.isBOpen && bInService);
       if (anySupply) {
         pipeOutMat.color.set("#0ea5e9");
         pipeOutMat.emissive.set("#0284c7");
@@ -1031,8 +1122,8 @@ function startRenderLoop() {
         pipeOutMat.depthWrite = true;
       }
 
-      updateFlowBeads(flowBeadsA, curveA, inst.isAOpen, "#6ee7b7", engine!.animTime, 0.85);
-      updateFlowBeads(flowBeadsB, curveB, inst.isBOpen, "#6ee7b7", engine!.animTime, 0.85);
+      updateFlowBeads(flowBeadsA, curveA, inst.isAOpen && aInService, "#6ee7b7", engine!.animTime, 0.85);
+      updateFlowBeads(flowBeadsB, curveB, inst.isBOpen && bInService, "#6ee7b7", engine!.animTime, 0.85);
       updateFlowBeads(flowBeadsOut, curveOut, anySupply, "#7dd3fc", engine!.animTime, 1.15);
 
       renderer.render(scene, camera);
@@ -1107,6 +1198,10 @@ export default function ThreeBankAssemblyCanvas({
   const isBEmpty =
     !isBOpen && isChannelDepleted(chB, depletionAlarmMode);
 
+  // 소진경보(단독) 운영 상태: 정상운영 / 점검중 / 사용안함
+  const opA = getCylinderOperationStatus(chA, depletionAlarmMode);
+  const opB = getCylinderOperationStatus(chB, depletionAlarmMode);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -1130,6 +1225,8 @@ export default function ThreeBankAssemblyCanvas({
       isBWarn: chB.status === "WARN",
       isAEmpty,
       isBEmpty,
+      opA,
+      opB,
     });
 
     return () => {
@@ -1145,17 +1242,19 @@ export default function ThreeBankAssemblyCanvas({
     chB.status,
     isAEmpty,
     isBEmpty,
+    opA,
+    opB,
   ]);
 
   return (
     <div
-      className={`relative flex items-center justify-center select-none ${containerClassName}`}
+      className={`relative flex items-center justify-center overflow-hidden select-none ${containerClassName}`}
     >
       <canvas
         ref={canvasRef}
         width={RENDER_W}
         height={RENDER_H}
-        className="h-full w-full max-h-full max-w-full object-contain drop-shadow-[0_6px_16px_rgba(0,0,0,0.65)]"
+        className="absolute inset-0 m-auto h-full w-full object-contain drop-shadow-[0_6px_16px_rgba(0,0,0,0.65)]"
       />
     </div>
   );

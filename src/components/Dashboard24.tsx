@@ -750,6 +750,15 @@ export default function Dashboard24() {
   const selectedChannel =
     channels.find((c) => c.id === selectedChannelId) || null;
 
+  // 선택된 채널이 속한 뱅크의 A/B 실린더 (팝업의 실린더 운영 상태 선택용)
+  const selectedBank = selectedChannel
+    ? banks.find((b) => b.id === selectedChannel.bankId) || null
+    : null;
+  const selectedBankChannels = {
+    chA: selectedBank ? channels.find((c) => c.id === selectedBank.chA) || null : null,
+    chB: selectedBank ? channels.find((c) => c.id === selectedBank.chB) || null : null,
+  };
+
   // 가스공급스위치(M0002~M0020) 원격 ON(공급) / OFF(차단) 제어 핸들러
   const handleToggleSupplySwitch = (bankNumber: number, nextOn: boolean) => {
     if (wsConnected) {
@@ -1634,9 +1643,9 @@ export default function Dashboard24() {
           selectedChannel ? trendMapRef.current[selectedChannel.id] || [] : []
         }
         unit={unit}
-        isUnlocked={isUnlocked}
+        depletionAlarmMode={depletionAlarmMode}
+        bankChannels={selectedBankChannels}
         onClose={() => setSelectedChannelId(null)}
-        onRequestPin={() => setPinModalOpen(true)}
         onUpdateChannel={(id, updates, detail, actionType, applyToBank) => {
           const targetCh = channels.find((c) => c.id === id);
           if (applyToBank && targetCh) {

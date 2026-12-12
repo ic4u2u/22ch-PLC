@@ -66,6 +66,26 @@ export default function CylinderPairCard({
 
   // 상태별 실린더 액체 색상 결정 (중복 단어 없이 4글자 핵심 상태 배지로 정돈)
   const getCylinderColors = (ch: ChannelData) => {
+    // 소진경보(단독) 운영 상태: 점검중 / 사용안함
+    const opStatus = ch.depletionAlarmMode === "PLC_LINKED" ? "NORMAL" : ch.operationStatus;
+    if (opStatus === "UNUSED") {
+      return {
+        top: "#64748b",
+        bottom: "#1e293b",
+        stroke: "#94a3b8",
+        glow: "none",
+        badge: "⏸️ 미사용",
+      };
+    }
+    if (opStatus === "MAINTENANCE") {
+      return {
+        top: "#c084fc",
+        bottom: "#6b21a8",
+        stroke: "#a855f7",
+        glow: "rgba(168,85,247,0.45)",
+        badge: "🔧 점검중",
+      };
+    }
     if (ch.status === "SENSOR_FAULT") {
       return {
         top: "#c084fc",

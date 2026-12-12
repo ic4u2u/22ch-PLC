@@ -9,6 +9,25 @@ export type PressureUnit = 0 | 1 | 2 | 3; // 0: PSI, 1: Bar(기본), 2: MPa, 3: 
 export type LanguageMode = "KO" | "EN";
 export type BubbleSpeedMode = "NORMAL" | "SLOW";
 export type DepletionAlarmMode = "STANDALONE" | "PLC_LINKED"; // 단독(7/5bar이하) | PLC연동(소진경보 주소 기준)
+export type CylinderOperationStatus = "NORMAL" | "MAINTENANCE" | "UNUSED"; // 정상운영 | 점검중 | 사용안함
+
+/**
+ * 실린더 운영 상태 한글 표기 (팝업 선택 버튼 및 메인 창 상태 표시 공통)
+ */
+export function getOperationStatusLabel(status: CylinderOperationStatus): string {
+  if (status === "MAINTENANCE") return "점검중";
+  if (status === "UNUSED") return "미사용";
+  return "정상운영";
+}
+
+/**
+ * 팝업 선택 버튼용 표기 (사용안함) — 메인 창에는 "미사용"으로 표시됩니다.
+ */
+export function getOperationStatusOptionLabel(status: CylinderOperationStatus): string {
+  if (status === "MAINTENANCE") return "점검중";
+  if (status === "UNUSED") return "사용안함";
+  return "정상운영";
+}
 
 // 상용 버전 정식 출시 전까지 화면 상단에 표시할 최신 버전 및 업데이트 일시 스탬프
 // next.config.mjs에서 실행/빌드 시점에 자동 주입되는 한국 시간(KST) 스탬프를 우선 사용합니다.
@@ -71,8 +90,32 @@ export interface ChannelData {
   isExternalCabinet?: boolean;
   plcEmptyAlarm?: boolean;
   depletionAlarmMode?: DepletionAlarmMode;
+  operationStatus?: CylinderOperationStatus; // 소진경보(단독) 모드에서만 적용: 정상운영/점검중/사용안함
   isUnwiredSensor?: boolean;
   supplySwitchOn?: boolean;
+}
+
+/**
+ * 소진경보(단독) 모드에서 실린더 운영 상태(점검중·사용안함)를 반환
+ * - PLC 연동 모드에서는 PLC 소진경보 주소가 판정 기준이므로 항상 "NORMAL"로 취급합니다.
+ */
+export function getCylinderOperationStatus(
+  ch: Pick<ChannelData, "operationStatus">,
+  mode: DepletionAlarmMode = "STANDALONE"
+): CylinderOperationStatus {
+  if (mode !== "STANDALONE") return "NORMAL";
+  const status = ch.operationStatus;
+  return status === "MAINTENANCE" || status === "UNUSED" ? status : "NORMAL";
+}
+
+/**
+ * 소진경보(단독) 모드에서 점검중·사용안함 실린더는 소진/교체필요 알람 판정에서 제외
+ */
+export function isCylinderInService(
+  ch: Pick<ChannelData, "operationStatus">,
+  mode: DepletionAlarmMode = "STANDALONE"
+): boolean {
+  return getCylinderOperationStatus(ch, mode) === "NORMAL";
 }
 
 /**
@@ -81,11 +124,15 @@ export interface ChannelData {
  * - PLC_LINKED(PLC 연동): 잔여량이 7bar/5bar 이하라도 PLC 소진경보 주소(M0000~M003D)가 정상이면 정상 표시
  */
 export function isChannelDepleted(
-  ch: Pick<ChannelData, "pressureBar" | "dangerBar" | "plcEmptyAlarm">,
+  ch: Pick<ChannelData, "pressureBar" | "dangerBar" | "plcEmptyAlarm" | "operationStatus">,
   mode: DepletionAlarmMode = "STANDALONE"
 ): boolean {
   if (mode === "PLC_LINKED") {
     return Boolean(ch.plcEmptyAlarm);
+  }
+  // 소진경보(단독) 모드에서 점검중·사용안함 실린더는 소진/교체필요 판정에서 제외
+  if (ch.operationStatus === "MAINTENANCE" || ch.operationStatus === "UNUSED") {
+    return false;
   }
   return ch.pressureBar <= (ch.dangerBar || 7);
 }

@@ -11,10 +11,15 @@
 import React, { useState, useEffect } from "react";
 import {
   ChannelData,
+  CylinderOperationStatus,
+  DepletionAlarmMode,
   DiagnosticsData,
   PressureUnit,
   formatPressureByUnit,
+  getCylinderOperationStatus,
   getGasPhysicsMeta,
+  getOperationStatusLabel,
+  getOperationStatusOptionLabel,
   getUnitLabel,
 } from "./types";
 
@@ -166,9 +171,9 @@ interface ChannelDetailModalProps {
   channel: ChannelData | null;
   trendHistory: number[];
   unit: PressureUnit;
-  isUnlocked: boolean;
+  depletionAlarmMode?: DepletionAlarmMode;
+  bankChannels?: { chA: ChannelData | null; chB: ChannelData | null };
   onClose: () => void;
-  onRequestPin?: () => void;
   onUpdateChannel: (
     id: number,
     updates: Partial<ChannelData>,
@@ -182,9 +187,9 @@ export function ChannelDetailModal({
   channel,
   trendHistory,
   unit,
-  isUnlocked,
+  depletionAlarmMode = "STANDALONE",
+  bankChannels,
   onClose,
-  onRequestPin,
   onUpdateChannel,
 }: ChannelDetailModalProps) {
   const [confirmZero, setConfirmZero] = useState(false);
@@ -255,7 +260,7 @@ export function ChannelDetailModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-xl rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
+      <div className="w-full max-w-xl max-h-[94vh] overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
           <div>
             <h3 className="text-lg font-extrabold text-white">
@@ -278,20 +283,82 @@ export function ChannelDetailModal({
           </button>
         </div>
 
-        {!isUnlocked && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/60 bg-amber-950/40 px-3.5 py-2.5 text-xs">
-            <span className="font-bold text-amber-200">
-              🔒 현재 잠금 상태(읽기 전용)입니다. 숫자를 수정하려면 관리자 PIN(기본 1234)을 먼저 해제하세요.
-            </span>
-            {onRequestPin && (
-              <button
-                type="button"
-                onClick={onRequestPin}
-                className="rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-black text-slate-950 hover:bg-amber-300 transition-all whitespace-nowrap"
-              >
-                🔓 지금 PIN 해제하기
-              </button>
-            )}
+        {depletionAlarmMode === "STANDALONE" && (
+          <div className="mt-3 rounded-2xl border border-slate-700 bg-slate-950/90 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold text-emerald-300">
+                🔧 실린더 운영 상태 (소진경보 단독 모드 · A실린더 / B실린더)
+              </div>
+              <span className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                소진경보 [단독] 선택 시 적용
+              </span>
+            </div>
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+              점검중·사용안함으로 지정한 실린더는 메인 창에 <strong className="text-white">점검중</strong> ·{" "}
+              <strong className="text-white">미사용</strong>으로 표시되고 교체필요(소진) 알람 판정에서 제외됩니다.
+            </p>
+            <div className="mt-3 space-y-2.5">
+              {([
+                { side: "A" as const, target: bankChannels?.chA ?? (channel.side === "A" ? channel : null) },
+                { side: "B" as const, target: bankChannels?.chB ?? (channel.side === "B" ? channel : null) },
+              ]).map(({ side, target }) => {
+                const current = target
+                  ? getCylinderOperationStatus(target, "STANDALONE")
+                  : "NORMAL";
+                return (
+                  <div
+                    key={side}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-2"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-lg bg-slate-800 px-2 py-1 font-mono text-xs font-black text-cyan-300">
+                        {side}실린더
+                      </span>
+                      <span className="text-[11px] text-slate-400">
+                        {target ? `CH-${String(target.id).padStart(2, "0")}` : "채널 정보 없음"}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(["NORMAL", "MAINTENANCE", "UNUSED"] as CylinderOperationStatus[]).map(
+                        (status) => {
+                          const isActive = current === status;
+                          const activeCls =
+                            status === "NORMAL"
+                              ? "border-emerald-400 bg-emerald-500 text-slate-950"
+                              : status === "MAINTENANCE"
+                                ? "border-purple-400 bg-purple-500 text-white"
+                                : "border-slate-400 bg-slate-500 text-white";
+                          return (
+                            <button
+                              key={status}
+                              type="button"
+                              disabled={!target}
+                              onClick={() => {
+                                if (!target) return;
+                                if (current === status) return;
+                                onUpdateChannel(
+                                  target.id,
+                                  { operationStatus: status },
+                                  `${side}실린더 운영 상태 변경 (${getOperationStatusLabel(current)} → ${getOperationStatusLabel(status)})`,
+                                  "OPERATION_STATUS"
+                                );
+                              }}
+                              className={`min-h-[38px] rounded-lg border px-3 text-xs font-extrabold transition-all disabled:opacity-40 ${
+                                isActive
+                                  ? activeCls
+                                  : "border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
+                              }`}
+                            >
+                              {getOperationStatusOptionLabel(status)}
+                            </button>
+                          );
+                        }
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -346,7 +413,6 @@ export function ChannelDetailModal({
             </span>
             <button
               type="button"
-              disabled={!isUnlocked}
               onClick={() => {
                 const fullBar = phys.isDissolvedAcetylene ? 24.0 : 148.0;
                 onUpdateChannel(
@@ -379,7 +445,6 @@ export function ChannelDetailModal({
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={!isUnlocked}
               onClick={() => adjustOffset(-0.1)}
               className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-800 px-4 text-xs font-extrabold text-white hover:bg-slate-700 disabled:opacity-40"
             >
@@ -390,7 +455,6 @@ export function ChannelDetailModal({
             </div>
             <button
               type="button"
-              disabled={!isUnlocked}
               onClick={() => adjustOffset(+0.1)}
               className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-800 px-4 text-xs font-extrabold text-white hover:bg-slate-700 disabled:opacity-40"
             >
@@ -402,7 +466,6 @@ export function ChannelDetailModal({
           {!confirmZero ? (
             <button
               type="button"
-              disabled={!isUnlocked}
               onClick={() => setConfirmZero(true)}
               className="mt-3 min-h-[44px] w-full rounded-xl border border-amber-500/50 bg-amber-500/15 px-4 py-2 text-xs font-extrabold text-amber-300 hover:bg-amber-500/25 disabled:opacity-40"
             >
@@ -450,7 +513,6 @@ export function ChannelDetailModal({
             </label>
             <button
               type="button"
-              disabled={!isUnlocked}
               onClick={() => {
                 setMaxBar(150);
                 setWarnBar(35);
@@ -462,7 +524,6 @@ export function ChannelDetailModal({
             </button>
             <button
               type="button"
-              disabled={!isUnlocked}
               onClick={() => {
                 setMaxBar(25);
                 setWarnBar(8);
@@ -486,7 +547,6 @@ export function ChannelDetailModal({
               min={20}
               max={300}
               step="1"
-              disabled={!isUnlocked}
               value={maxBar}
               onChange={(e) => setMaxBar(Number(e.target.value))}
               className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-cyan-300 disabled:opacity-50"
@@ -501,7 +561,6 @@ export function ChannelDetailModal({
               min={2}
               max={250}
               step="0.5"
-              disabled={!isUnlocked}
               value={dangerBar}
               onChange={(e) => setDangerBar(Number(e.target.value))}
               className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-rose-300 disabled:opacity-50"
@@ -514,7 +573,6 @@ export function ChannelDetailModal({
             <input
               type="number"
               step="0.5"
-              disabled={!isUnlocked}
               value={warnBar}
               onChange={(e) => setWarnBar(Number(e.target.value))}
               className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-amber-300 disabled:opacity-50"
@@ -522,7 +580,6 @@ export function ChannelDetailModal({
           </div>
           <button
             type="button"
-            disabled={!isUnlocked}
             onClick={() => {
               const clampedMax = Math.max(20, Math.min(300, Math.round(maxBar)));
               const clampedDanger = Math.max(2, Math.min(250, dangerBar));

@@ -18,6 +18,7 @@ import {
   formatChannelCode,
   formatPressureByUnit,
   getBankFacilityMeta,
+  getCylinderOperationStatus,
   getDisplayGasName,
   getGasPhysicsMeta,
   getUiText,
@@ -43,6 +44,37 @@ interface CardCommonProps {
 function getCylinderVisual(ch: ChannelData) {
   const phys = getGasPhysicsMeta(ch.gasCode, ch.pressureBar, ch.maxBar);
   const pct = phys.realMassPct;
+
+  // 소진경보(단독) 운영 상태: 점검중 / 사용안함 (해당 실린더는 소진·교체 판정 제외)
+  const opStatus = getCylinderOperationStatus(
+    ch,
+    ch.depletionAlarmMode === "PLC_LINKED" ? "PLC_LINKED" : "STANDALONE"
+  );
+  if (opStatus === "UNUSED") {
+    return {
+      pct,
+      zFactor: phys.zFactor,
+      physicsLabel: phys.physicsLabel,
+      top: "#64748b",
+      bottom: "#1e293b",
+      stroke: "#94a3b8",
+      text: "text-slate-300",
+      badge: "미사용",
+    };
+  }
+  if (opStatus === "MAINTENANCE") {
+    return {
+      pct,
+      zFactor: phys.zFactor,
+      physicsLabel: phys.physicsLabel,
+      top: "#c084fc",
+      bottom: "#6b21a8",
+      stroke: "#a855f7",
+      text: "text-purple-300",
+      badge: "점검중",
+    };
+  }
+
   if (ch.status === "SENSOR_FAULT") {
     return {
       pct,

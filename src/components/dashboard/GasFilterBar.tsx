@@ -8,7 +8,11 @@
  */
 
 import React from "react";
-import { ChannelData } from "./types";
+import {
+  ChannelData,
+  getCylinderOperationStatus,
+  isChannelDepleted,
+} from "./types";
 
 export interface BankPairItem {
   bankNum: number;
@@ -33,19 +37,29 @@ export default function GasFilterBar({
   const isAll = selectedBankNums.length === 0;
 
   // 전체 11뱅크 백그라운드 안전 상태 집계 (필터 중에도 사각지대 방지)
+  // 점검중·사용안함(소진경보 단독) 실린더는 알람 집계에서 제외
+  const isOutOfService = (ch: ChannelData) =>
+    getCylinderOperationStatus(
+      ch,
+      ch.depletionAlarmMode === "PLC_LINKED" ? "PLC_LINKED" : "STANDALONE"
+    ) !== "NORMAL";
+  const isAlarmChannel = (ch: ChannelData) =>
+    !isOutOfService(ch) &&
+    (ch.status === "DANGER" ||
+      ch.status === "SENSOR_FAULT" ||
+      (ch.valveState === 1 &&
+        isChannelDepleted(
+          ch,
+          ch.depletionAlarmMode === "PLC_LINKED" ? "PLC_LINKED" : "STANDALONE"
+        )));
+  const isWarnChannel = (ch: ChannelData) => !isOutOfService(ch) && ch.status === "WARN";
   const alarmBanks = allPairs.filter(
-    (p) =>
-      p.chA.status === "DANGER" ||
-      p.chB.status === "DANGER" ||
-      p.chA.status === "SENSOR_FAULT" ||
-      p.chB.status === "SENSOR_FAULT" ||
-      (p.chA.valveState === 1 && p.chA.pressureBar <= p.chA.dangerBar) ||
-      (p.chB.valveState === 1 && p.chB.pressureBar <= p.chB.dangerBar)
+    (p) => isAlarmChannel(p.chA) || isAlarmChannel(p.chB)
   );
   const warnBanks = allPairs.filter(
     (p) =>
       !alarmBanks.some((a) => a.bankNum === p.bankNum) &&
-      (p.chA.status === "WARN" || p.chB.status === "WARN")
+      (isWarnChannel(p.chA) || isWarnChannel(p.chB))
   );
 
   const toggleBank = (bankNum: number) => {
