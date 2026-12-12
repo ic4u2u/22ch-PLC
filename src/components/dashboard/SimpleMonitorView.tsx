@@ -370,7 +370,7 @@ export default function SimpleMonitorView({
             >
               {gasShortCode || chA.gasCode}
             </span>
-            <span className="justify-self-center text-center text-[clamp(0.92rem,1.12vw,2.05rem)] font-black leading-tight text-white tracking-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] whitespace-nowrap">
+            <span className="min-w-0 max-w-full justify-self-center text-center text-[clamp(0.92rem,1.12vw,2.05rem)] font-black leading-tight text-white tracking-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] whitespace-normal break-words xl:whitespace-nowrap">
               {gasKoreanName}
             </span>
             <span aria-hidden="true" />
@@ -400,8 +400,10 @@ export default function SimpleMonitorView({
           </div>
         </div>
 
-        {/* 중앙: 3D 통합 가스 공급 유닛 (상단 레귤레이터·게이지 + 연결 배관·유체 흐름 + A/B 입체 실린더) — 카드 여백 없이 꽉 채움 */}
-        <div className="relative flex min-h-0 flex-1 items-center justify-center py-[clamp(0.1rem,0.2vh,0.35rem)]">
+        {/* 중앙: 3D 통합 가스 공급 유닛 (상단 레귤레이터·게이지 + 연결 배관·유체 흐름 + A/B 입체 실린더) — 카드 여백 없이 꽉 채움
+            · 모바일(lg 미만): 세로 '2줄 고정'이 없으므로 최소 높이를 확보해 실린더가 0px로 찌그러지지 않게 함
+            · PC(lg 이상): 기존처럼 flex-1 + min-h-0 으로 2줄 카드 높이에 꽉 맞춤 */}
+        <div className="relative flex flex-1 items-center justify-center min-h-[210px] sm:min-h-[230px] lg:min-h-0 py-[clamp(0.1rem,0.2vh,0.35rem)]">
           {isAAlert && (
             <div className="pointer-events-none absolute left-0 top-1/2 z-10 flex -translate-y-1/2 flex-col items-center justify-center rounded-lg border border-rose-400/90 bg-rose-950/90 px-[clamp(0.25rem,0.32vw,0.55rem)] py-[clamp(0.18rem,0.26vw,0.45rem)] text-white shadow-[0_0_14px_rgba(244,63,94,0.65)] animate-pulse whitespace-nowrap">
               <span className="text-[clamp(0.55rem,0.6vw,1rem)] font-black leading-none">
@@ -505,8 +507,9 @@ export default function SimpleMonitorView({
         </div>
       </header>
 
-      {/* 2. 중앙 2단 3D 가스 모니터링 그리드 (1단: 가스캐비닛 5종 / 2단: 오토체인지 6종 — 1024px 이상에서 2줄 고정) */}
-      <div className="grid flex-1 min-h-0 gap-[clamp(0.4rem,0.75vh,0.9rem)] lg:grid-rows-2">
+      {/* 2. 중앙 2단 3D 가스 모니터링 그리드 (1단: 가스캐비닛 5종 / 2단: 오토체인지 6종)
+          · PC(1024px 이상): flex-1 + 2줄 고정(기존 유지)  · 모바일·태블릿: 카드가 세로로 쌓이며 스크롤되도록 높이를 내용에 맡김 */}
+      <div className="grid gap-[clamp(0.4rem,0.75vh,0.9rem)] lg:flex-1 lg:min-h-0 lg:grid-rows-2">
         <div className="grid min-h-0 grid-cols-1 gap-[clamp(0.4rem,0.7vw,1.1rem)] sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
           {cabinetPairs.map(renderGasCard)}
         </div>

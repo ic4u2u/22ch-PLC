@@ -261,8 +261,8 @@ export function ChannelDetailModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
       <div className="w-full max-w-xl max-h-[94vh] overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-          <div>
+        <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3">
+          <div className="min-w-0">
             <h3 className="text-lg font-extrabold text-white">
               ⚙️ {channel.name} · {channel.gasName} 트렌드 & 영점 보정
             </h3>
@@ -277,7 +277,7 @@ export function ChannelDetailModal({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[40px] rounded-lg bg-slate-800 px-3 text-xs font-bold text-slate-300"
+            className="min-h-[40px] shrink-0 whitespace-nowrap rounded-lg bg-slate-800 px-3 text-xs font-bold text-slate-300"
           >
             ✕ 닫기
           </button>
@@ -407,8 +407,8 @@ export function ChannelDetailModal({
               points={polylinePoints}
             />
           </svg>
-          <div className="mt-2 flex items-center justify-between border-t border-slate-800/80 pt-2 text-[11px]">
-            <span className="text-slate-300">
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2 text-[11px]">
+            <span className="min-w-0 flex-1 text-slate-300">
               🟢 SEMI S2 퍼지 & 교체 지원: 빈 통 교체 후 만충 리셋
             </span>
             <button
@@ -430,7 +430,7 @@ export function ChannelDetailModal({
                   "CYLINDER_REPLACE"
                 );
               }}
-              className="rounded-lg bg-emerald-500/25 border border-emerald-400/50 px-2.5 py-1 font-bold text-emerald-200 hover:bg-emerald-500 hover:text-slate-950 disabled:opacity-40"
+              className="shrink-0 whitespace-nowrap rounded-lg bg-emerald-500/25 border border-emerald-400/50 px-2.5 py-1 font-bold text-emerald-200 hover:bg-emerald-500 hover:text-slate-950 disabled:opacity-40"
             >
               🔄 새 가스통 교체 리필 완료 ({phys.isDissolvedAcetylene ? "24b" : "148b"})
             </button>

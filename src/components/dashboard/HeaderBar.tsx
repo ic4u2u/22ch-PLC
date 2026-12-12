@@ -108,11 +108,11 @@ export default function HeaderBar({
     <header className="no-print sticky top-0 z-30 border-b border-slate-800 bg-slate-950/95 backdrop-blur px-4 py-3">
       <div className="mx-auto flex max-w-[2560px] flex-wrap items-center justify-between gap-3">
         {/* 좌측: 시스템 로고 및 PLC 실시간 연결 배지 */}
-        <div className="flex items-center gap-3">
-          <div className="flex h-11 px-3 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-500 to-blue-600 font-black text-white shadow-lg shadow-cyan-500/20 tracking-tight text-sm">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-11 shrink-0 px-3 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-500 to-blue-600 font-black text-white shadow-lg shadow-cyan-500/20 tracking-tight text-sm">
             🛡️ GAS
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-base sm:text-lg font-extrabold tracking-tight text-white whitespace-nowrap">
                 특수가스 스마트 관제 시스템
@@ -120,7 +120,8 @@ export default function HeaderBar({
               <span className="inline-flex items-center rounded-md bg-cyan-500/15 px-2 py-0.5 font-mono text-[11px] font-black text-cyan-300 border border-cyan-500/40 whitespace-nowrap">
                 11뱅크 · 22실린더 (CH-01~22)
               </span>
-              <span className="inline-flex items-center rounded-md bg-amber-400/20 px-2 py-0.5 font-mono text-[11px] font-extrabold text-amber-300 border border-amber-400/50 whitespace-nowrap">
+              {/* 모바일에서 이 버전 스탬프(≈660px)가 한 줄로 늘어나 페이지 전체 가로 넘침을 만들던 문제 → 좁은 화면에서는 줄바꿈 허용 */}
+              <span className="inline-flex max-w-full items-center rounded-md bg-amber-400/20 px-2 py-0.5 text-left font-mono text-[11px] font-extrabold text-amber-300 border border-amber-400/50 break-keep lg:whitespace-nowrap">
                 🕒 {APP_UPDATE_STAMP}
               </span>
               <span className="hidden 2xl:inline-flex items-center rounded-md bg-slate-800 px-2 py-0.5 text-xs font-semibold text-cyan-300 border border-slate-700 whitespace-nowrap">
