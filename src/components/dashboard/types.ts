@@ -34,7 +34,7 @@ export function getOperationStatusOptionLabel(status: CylinderOperationStatus): 
 const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-07";
 
 export const APP_UPDATE_STAMP =
-  `v2.14 · 업데이트: ${BUILD_DATE_STAMP} (YG-1 CO., LTD. 로고 · 소진경보 단독/PLC연동 · 미사용 뱅크 정상처리)`;
+  `v2.15 · 업데이트: ${BUILD_DATE_STAMP} (패킷덤프 마지막 수신 시각 KST 표기 · YG-1 로고 · 소진경보 단독/PLC연동 · 미사용 뱅크 정상처리)`;
 
 export type FacilityZone = "CABINET" | "AUTO_CHANGE";
 

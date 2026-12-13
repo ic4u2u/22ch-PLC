@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import type { ChannelData } from "./types";
+import { kstNowString, toKstString } from "./kstTime";
 
 interface PacketLogItem {
   timestamp: string;
@@ -51,8 +52,7 @@ const PLC_WORD_TO_UI_INDEX = [
 ];
 
 function formatKstTimestamp() {
-  const kst = new Date(Date.now() + 9 * 60 * 60 * 1000);
-  return kst.toISOString().replace("T", " ").slice(0, 23);
+  return kstNowString({ withMs: true });
 }
 
 export default function PlcDumpTab({
@@ -533,9 +533,9 @@ export default function PlcDumpTab({
           </div>
         </div>
         <div className="rounded-xl border border-slate-800 bg-slate-950 p-3">
-          <div className="text-[11px] text-slate-400">마지막 수신 시각</div>
+          <div className="text-[11px] text-slate-400">마지막 수신 시각 (KST)</div>
           <div className="mt-1 font-mono text-xs font-semibold text-slate-300">
-            {dump?.lastPollAt ? dump.lastPollAt.replace("T", " ").slice(0, 19) : latestPkt.timestamp}
+            {dump?.lastPollAt ? toKstString(dump.lastPollAt) : latestPkt.timestamp}
           </div>
         </div>
       </div>

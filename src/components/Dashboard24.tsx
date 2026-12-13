@@ -29,6 +29,7 @@ import {
   speakKoreanAlarm,
 } from "./dashboard/types";
 import { setGlobalBubbleSpeedMode } from "./dashboard/ThreeCylinderCanvas";
+import { kstNowString, toKstString } from "./dashboard/kstTime";
 import {
   INITIAL_ALERTS,
   INITIAL_AUDIT_LOGS,
@@ -508,7 +509,7 @@ export default function Dashboard24() {
                 setFloorplanBg(p.settings.floorplan_bg.dataUrl);
               }
               if (p.settings?.fa_preset?.savedAt) {
-                setFaSavedAt(p.settings.fa_preset.savedAt.slice(0, 19).replace("T", " "));
+                setFaSavedAt(toKstString(p.settings.fa_preset.savedAt));
               }
               if (p.settings?.isDefaultPin !== undefined) {
                 setIsDefaultPin(Boolean(p.settings.isDefaultPin));
@@ -603,7 +604,7 @@ export default function Dashboard24() {
               }
               if (msg.payload.fa_preset?.savedAt) {
                 setFaSavedAt(
-                  msg.payload.fa_preset.savedAt.slice(0, 19).replace("T", " ")
+                  toKstString(msg.payload.fa_preset.savedAt)
                 );
               }
               if (msg.payload.controller_configs && typeof msg.payload.controller_configs === "object") {
@@ -863,7 +864,7 @@ export default function Dashboard24() {
       return;
     }
     // Vercel 클라우드 시연 모드일 때 로컬 이력(감사로그/성적서/FA복원)에 즉시 반영
-    const ts = new Date().toISOString().replace("T", " ").slice(0, 19);
+    const ts = kstNowString({ withMs: false });
     if (type === "SAVE_LEAK_TEST") {
       setLeakLogs((prev) => [
         {
