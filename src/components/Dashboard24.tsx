@@ -207,6 +207,11 @@ export default function Dashboard24() {
   >({});
 
   const wsRef = useRef<WebSocket | null>(null);
+  // WebSocket 재접속(onopen) 시점에도 최신 가상데이터 스위치 값을 보낼 수 있도록 ref로 보관
+  const virtualDataRef = useRef(virtualDataEnabled);
+  useEffect(() => {
+    virtualDataRef.current = virtualDataEnabled;
+  }, [virtualDataEnabled]);
 
   // [설정 자기복구] 로컬(localStorage)에 저장된 사용자 설정이 서버 DB 값과 다를 때
   //  서버 DB(channel_configs)에도 1회 반영합니다. (브릿지 재시작·임시 세션 DB에서도 설정 유지)
@@ -333,6 +338,16 @@ export default function Dashboard24() {
       try {
         window.localStorage.setItem("acsc_virtual_data_enabled", String(next));
       } catch {}
+      // 브릿지(WebSocket) 연결 중이면 서버 런타임과 동기화:
+      //  · 모의 PLC(127.0.0.1): OFF → 모의 PLC 수신 차단 / ON → 즉시 수신 재개
+      //  · 실물 PLC: 스위치 상태만 전달하고 실물 PLC 폴링·수신은 계속 정상 동작
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        try {
+          wsRef.current.send(
+            JSON.stringify({ type: "SET_VIRTUAL_DATA", payload: { enabled: next } })
+          );
+        } catch {}
+      }
       if (!next) {
         trendMapRef.current = {};
         if (!wsConnected) {
@@ -460,6 +475,16 @@ export default function Dashboard24() {
 
         ws.onopen = () => {
           setWsConnected(true);
+          // 접속 직후 현재 가상데이터 스위치 상태를 브릿지로 전송해 동기화
+          //  · 새로고침/초기 접속은 항상 OFF → 모의 PLC(127.0.0.1:8502) 수신 차단 상태로 시작
+          try {
+            ws?.send(
+              JSON.stringify({
+                type: "SET_VIRTUAL_DATA",
+                payload: { enabled: virtualDataRef.current },
+              })
+            );
+          } catch {}
         };
 
         ws.onmessage = (event) => {
@@ -497,6 +522,12 @@ export default function Dashboard24() {
                 try {
                   window.localStorage.setItem("acsc_depletion_alarm_mode", mode);
                 } catch {}
+              }
+            } else if (msg.type === "VIRTUAL_DATA_SYNC") {
+              // 다른 화면(관리자 ↔ 전광판)에서 바뀐 가상데이터 스위치 상태를 그대로 동기화
+              if (typeof msg.payload?.enabled === "boolean") {
+                virtualDataRef.current = msg.payload.enabled;
+                setVirtualDataEnabled(msg.payload.enabled);
               }
             } else if (msg.type === "AUTH_ERROR") {
               authTokenRef.current = "";
@@ -874,6 +905,10 @@ export default function Dashboard24() {
 
   const dangerCount = channels.filter((c) => c.status === "DANGER").length;
   const faultCount = channels.filter((c) => c.status === "SENSOR_FAULT").length;
+  // 모의 PLC(127.0.0.1:8502) 연결 중인지 — 실제 현장 PLC(192.168.20.2)와 혼동하지 않도록 표기에 사용
+  const isMockPlc = Boolean(diagnostics.isMockPlc) || diagnostics.plcIp === "127.0.0.1";
+  // 모의 PLC이면서 가상데이터 OFF → 모의 PLC 수신이 차단된 '실측대기' 상태
+  const isMockBlocked = isMockPlc && !virtualDataEnabled;
   const selectedChannel =
     channels.find((c) => c.id === selectedChannelId) || null;
 
@@ -984,8 +1019,24 @@ export default function Dashboard24() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 pb-12">
+      {/* 🚫 모의 PLC 수신 차단(가상데이터 OFF) 안내 배너 — 통신 두절 경보와 구분 */}
+      {wsConnected && isMockBlocked && (
+        <div className="no-print sticky top-0 z-50 flex flex-wrap items-center justify-between gap-2 border-b-2 border-amber-400/70 bg-amber-900/80 px-4 py-2.5 text-xs sm:text-sm font-black text-amber-100 shadow-2xl">
+          <div className="flex items-center gap-2">
+            <span className="rounded bg-amber-400 px-2 py-0.5 text-xs font-black text-slate-950">
+              모의 PLC
+            </span>
+            <span>
+              🚫 모의 PLC({diagnostics.plcIp}:{diagnostics.plcPort}) 수신 차단 중 — 가상데이터 OFF · 실측대기. 상단{" "}
+              <span className="text-amber-200 underline">가상데이터 ON</span>을 누르면 즉시 모의 PLC 데이터 수신이 재개됩니다.
+            </span>
+          </div>
+          <span className="font-mono text-xs text-amber-200">MOCK RX BLOCKED</span>
+        </div>
+      )}
+
       {/* 🚨 [Fail-Safe] 현장 PLC 통신 두절 긴급 전면 배너 (관리자 화면 & 대형 전광판 공통 즉시 표시) */}
-      {wsConnected && !diagnostics.plcConnected && (
+      {wsConnected && !diagnostics.plcConnected && !isMockBlocked && (
         <div className="no-print sticky top-0 z-50 flex flex-wrap items-center justify-between gap-2 border-b-2 border-rose-400 bg-rose-700 px-4 py-2.5 text-xs sm:text-sm font-black text-white shadow-2xl animate-pulse">
           <div className="flex items-center gap-2">
             <span className="rounded bg-white px-2 py-0.5 text-xs font-black text-rose-700">
@@ -1024,6 +1075,8 @@ export default function Dashboard24() {
             isStandaloneWallboard={true}
             isUnlocked={isUnlocked}
             floorplanBg={floorplanBg}
+            virtualDataEnabled={virtualDataEnabled}
+            onToggleVirtualData={handleToggleVirtualData}
             onSyncFloorplan={(payload) => {
               if (payload.floorplan_bg !== undefined) {
                 setFloorplanBg(payload.floorplan_bg);
@@ -1584,6 +1637,8 @@ export default function Dashboard24() {
                 isStandaloneWallboard={false}
                 isUnlocked={isUnlocked}
                 floorplanBg={floorplanBg}
+                virtualDataEnabled={virtualDataEnabled}
+                onToggleVirtualData={handleToggleVirtualData}
                 onSyncFloorplan={(payload) => {
                   if (payload.floorplan_bg !== undefined) {
                     setFloorplanBg(payload.floorplan_bg);

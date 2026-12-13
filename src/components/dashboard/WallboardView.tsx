@@ -16,6 +16,7 @@ import {
   DiagnosticsData,
   LanguageMode,
   PressureUnit,
+  formatChannelPressure,
   formatPressureByUnit,
   getBankFacilityMeta,
   getUnitLabel,
@@ -65,6 +66,8 @@ interface WallboardViewProps {
   onRequestPin?: () => void;
   onRequestPinForBasicView?: (onSuccess: () => void) => void;
   onExitWallboard?: () => void;
+  virtualDataEnabled?: boolean;
+  onToggleVirtualData?: () => void;
 }
 
 export default function WallboardView({
@@ -84,6 +87,8 @@ export default function WallboardView({
   onRequestPin,
   onRequestPinForBasicView,
   onExitWallboard,
+  virtualDataEnabled = false,
+  onToggleVirtualData,
 }: WallboardViewProps) {
   // PC 부팅 후 최초 실행 시 초기 화면은 항상 간편모니터링(SIMPLE_MONITOR) 고정
   const [viewMode, setViewMode] = useState<WallboardMode>("SIMPLE_MONITOR");
@@ -277,6 +282,8 @@ export default function WallboardView({
             }
           }}
           onSelectChannel={onSelectChannel}
+          virtualDataEnabled={virtualDataEnabled}
+          onToggleVirtualData={onToggleVirtualData}
         />
       ) : (
         <>
@@ -933,11 +940,7 @@ export default function WallboardView({
                       <div className="shrink-0 font-mono text-xl sm:text-2xl font-black text-rose-400 whitespace-nowrap">
                         {ch.status === "SENSOR_FAULT"
                           ? "센서점검"
-                          : `${formatPressureByUnit(
-                              ch.pressureBar,
-                              unit,
-                              ch.maxBar
-                            )} ${unitLabel}`}
+                          : `${formatChannelPressure(ch, unit)} ${unitLabel}`}
                       </div>
                     </div>
                   );

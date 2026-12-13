@@ -14,6 +14,7 @@ import {
   ChannelData,
   LanguageMode,
   PressureUnit,
+  formatChannelPressure,
   formatPressureByUnit,
   getBankFacilityMeta,
   getDisplayGasName,
@@ -170,7 +171,7 @@ export default function BankManifoldTab({
               A실린더 [CH-{String(bank.chA).padStart(2, "0")}]
             </div>
             <div className="mt-1 font-mono tabular-nums text-lg font-black text-white whitespace-nowrap">
-              {chA ? formatPressureByUnit(chA.pressureBar, unit, chA.maxBar) : "0"}{" "}
+              {chA ? formatChannelPressure(chA, unit) : "0"}{" "}
               <span className="text-[10px] text-cyan-400">{unitLabel}</span>
             </div>
             <div className="mt-1 text-[10px] font-bold text-emerald-300 whitespace-nowrap">
@@ -259,7 +260,7 @@ export default function BankManifoldTab({
               B실린더 [CH-{String(bank.chB).padStart(2, "0")}]
             </div>
             <div className="mt-1 font-mono tabular-nums text-lg font-black text-white whitespace-nowrap">
-              {chB ? formatPressureByUnit(chB.pressureBar, unit, chB.maxBar) : "0"}{" "}
+              {chB ? formatChannelPressure(chB, unit) : "0"}{" "}
               <span className="text-[10px] text-cyan-400">{unitLabel}</span>
             </div>
             <div className="mt-1 text-[10px] font-bold text-amber-300 whitespace-nowrap">

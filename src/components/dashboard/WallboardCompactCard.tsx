@@ -16,6 +16,7 @@ import {
   LanguageMode,
   PressureUnit,
   formatChannelCode,
+  formatChannelPressure,
   formatPressureByUnit,
   getBankFacilityMeta,
   getCylinderOperationStatus,
@@ -44,6 +45,20 @@ interface CardCommonProps {
 function getCylinderVisual(ch: ChannelData) {
   const phys = getGasPhysicsMeta(ch.gasCode, ch.pressureBar, ch.maxBar);
   const pct = phys.realMassPct;
+
+  // 압력값이 없는 상태(모의 PLC 수신 차단 · 가상데이터 OFF 등) → 회색 '실측대기' 표시
+  if (ch.pressureUnavailable) {
+    return {
+      pct: 0,
+      zFactor: phys.zFactor,
+      physicsLabel: phys.physicsLabel,
+      top: "#475569",
+      bottom: "#1e293b",
+      stroke: "#64748b",
+      text: "text-slate-300",
+      badge: "실측대기",
+    };
+  }
 
   // 소진경보(단독) 운영 상태: 점검중 / 사용안함 (해당 실린더는 소진·교체 판정 제외)
   const opStatus = getCylinderOperationStatus(
@@ -271,7 +286,7 @@ export function OneScreenCylinderCard({
                     : "text-sm sm:text-base"
                 } font-black tabular-nums leading-none tracking-tighter whitespace-nowrap ${visA.text}`}
               >
-                {formatPressureByUnit(chA.pressureBar, unit, chA.maxBar)}
+                {formatChannelPressure(chA, unit)}
               </div>
             )}
             <div className="mt-0.5 flex items-center justify-between text-[8px] text-rose-300/90 whitespace-nowrap">
@@ -431,7 +446,7 @@ export function OneScreenCylinderCard({
                     : "text-sm sm:text-base"
                 } font-black tabular-nums leading-none tracking-tighter whitespace-nowrap ${visB.text}`}
               >
-                {formatPressureByUnit(chB.pressureBar, unit, chB.maxBar)}
+                {formatChannelPressure(chB, unit)}
               </div>
             )}
             <div className="mt-0.5 flex items-center justify-between text-[8px] text-rose-300/90 whitespace-nowrap">
@@ -580,7 +595,7 @@ export function MasterAlarmCard({
                   isAOpen ? "text-white" : "text-slate-400"
                 }`}
               >
-                {formatPressureByUnit(chA.pressureBar, unit, chA.maxBar)}
+                {formatChannelPressure(chA, unit)}
               </div>
               <div className="text-[10px] font-bold text-cyan-400 whitespace-nowrap">
                 {unitLabel} ({visA.pct}%)
@@ -635,7 +650,7 @@ export function MasterAlarmCard({
                   isBOpen ? "text-white" : "text-slate-400"
                 }`}
               >
-                {formatPressureByUnit(chB.pressureBar, unit, chB.maxBar)}
+                {formatChannelPressure(chB, unit)}
               </div>
               <div className="text-[10px] font-bold text-cyan-400 whitespace-nowrap">
                 {unitLabel} ({visB.pct}%)
@@ -697,11 +712,7 @@ export function MasterAlarmCard({
               </div>
             </div>
             <div className="font-mono tabular-nums text-2xl sm:text-3xl font-black tracking-tight text-white whitespace-nowrap">
-              {formatPressureByUnit(
-                isAOpen ? chA.pressureBar : chB.pressureBar,
-                unit,
-                chA.maxBar
-              )}
+              {formatChannelPressure(isAOpen ? chA : chB, unit)}
               <span className="ml-1 text-[11px] text-slate-400">{unitLabel}</span>
             </div>
           </div>

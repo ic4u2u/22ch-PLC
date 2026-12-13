@@ -12,6 +12,7 @@ import {
   DiagnosticsData,
   PressureUnit,
   formatChannelCode,
+  formatChannelPressure,
   formatPressureByUnit,
   getCylinderOperationStatus,
   getUnitLabel,
@@ -175,7 +176,7 @@ export default function TvSafetyHudCard({
                   <span className="font-mono font-black text-amber-300 shrink-0 ml-2">
                     {ch.status === "SENSOR_FAULT"
                       ? "센서점검"
-                      : `${formatPressureByUnit(ch.pressureBar, unit, ch.maxBar)}${unitLabel}`}
+                      : `${formatChannelPressure(ch, unit)}${unitLabel}`}
                   </span>
                 </button>
               ))}

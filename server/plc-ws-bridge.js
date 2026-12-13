@@ -48,6 +48,12 @@ const PLC_IP = process.env.PLC_IP || "127.0.0.1";
 const PLC_MODBUS_PORT = Number(process.env.PLC_MODBUS_PORT || 8502);
 const PLC_XGT_PORT = Number(process.env.PLC_XGT_PORT || 2004);
 
+// [모의 PLC 판별] 127.0.0.1(특히 Modbus 127.0.0.1:8502 = mock-plc.js)은 실물 현장 PLC가 아닌 PC 로컬 시뮬레이터입니다.
+//  - 모의 PLC일 때만 화면의 '가상데이터 ON/OFF' 스위치가 폴링·수신을 제어합니다.
+//  - 실물 PLC(예: 192.168.20.2)일 때는 이 값이 항상 false이므로 가상데이터 스위치와 무관하게 100% 정상 수신됩니다.
+const isMockPlcTarget = PLC_IP === "127.0.0.1";
+const MOCK_BLOCKED_ERROR = "가상 데이터 OFF (모의 PLC 수신 차단 · 실측대기)";
+
 // 통신 상태 및 최신 런타임 캐시 (22채널 / 11뱅크)
 const runtimeState = {
   plcConnected: false,
@@ -69,6 +75,10 @@ const runtimeState = {
   packetLogs: [],
   dumpWaitingRx: false,
   pollingPaused: false,
+  // 모의 PLC(127.0.0.1) 전용: 프론트 화면의 '가상데이터' 스위치 상태를 브릿지가 함께 보관(SET_VIRTUAL_DATA로 제어)
+  //  · 기본값 false → 새로고침/재부팅 직후에는 모의 PLC 데이터를 받지 않고 실측 대기 상태를 유지합니다.
+  //  · 실물 PLC에서는 이 값이 무시됩니다(폴링·수신 항상 정상).
+  virtualDataEnabled: false,
 };
 
 // 드라이버 인스턴스 준비
@@ -301,6 +311,48 @@ function enrichBanksWithPlcMeta(banks) {
   });
 }
 
+/**
+ * [모의 PLC 수신 차단] 127.0.0.1 모의 PLC + 가상데이터 OFF 상태의 런타임을 깨끗하게 초기화합니다.
+ *  - 압력/밸브 버퍼 비우기, 패킷 로그 클리어, 통신 오류 문구를 '실측대기'로 표시
+ *  - 실물 PLC 폴링 경로에는 절대 영향을 주지 않습니다.
+ */
+function applyMockBlockedState() {
+  runtimeState.plcConnected = false;
+  runtimeState.latencyMs = 0;
+  runtimeState.lastPollAt = null;
+  runtimeState.lastRxAt = null;
+  runtimeState.rawPressures = [];
+  runtimeState.rawValves = [];
+  runtimeState.emptyAlarms = Array(CHANNEL_COUNT).fill(false);
+  runtimeState.supplySwitches = Array(CHANNEL_COUNT).fill(true);
+  runtimeState.packetLogs = [];
+  runtimeState.dumpWaitingRx = false;
+  runtimeState.lastError = MOCK_BLOCKED_ERROR;
+  if (consecutivePollFailures !== 0) consecutivePollFailures = 0;
+  commLostAlerted = false;
+}
+
+/** 모의 PLC 수신 차단 중 화면에 내려줄 "실측대기" 채널 상태 생성 (압력값 없음) */
+function buildMockBlockedChannels(channelConfigs) {
+  const depletionAlarmMode = getSetting("depletion_alarm_mode", "STANDALONE");
+  return (channelConfigs || []).map((cfg) => ({
+    ...cfg,
+    rawBar: 0,
+    pressureBar: 0,
+    valveState: 1,
+    status: "SHUTOFF",
+    plcEmptyAlarm: false,
+    depletionAlarmMode,
+    isUnwiredSensor: false,
+    faultReason: null,
+    dropRateBarPerSec: 0,
+    remainingText: "가상데이터 OFF · 실측대기",
+    remainingMinutesTotal: 0,
+    // 화면에서 "0.0 bar" 대신 "--.-"로 표시하도록 알리는 플래그
+    pressureUnavailable: true,
+  }));
+}
+
 function getNetworkDiagnostics() {
   const nets = os.networkInterfaces();
   const ipv4List = [];
@@ -322,6 +374,9 @@ function getNetworkDiagnostics() {
     primaryLanIp: ipv4List[0]?.address || "127.0.0.1",
     plcConnected: runtimeState.plcConnected,
     plcRxActive: Boolean(runtimeState.plcConnected && runtimeState.lastRxAt),
+    isMockPlc: isMockPlcTarget,
+    virtualDataEnabled: runtimeState.virtualDataEnabled,
+    mockPlcBlocked: isMockPlcTarget && !runtimeState.virtualDataEnabled,
     protocol: runtimeState.protocol,
     plcIp: runtimeState.plcIp,
     plcPort: runtimeState.plcPort,
@@ -427,6 +482,9 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "GET" && pathname === "/api/plc-dump") {
     return sendJson(200, {
       plcConnected: runtimeState.plcConnected,
+      isMockPlc: isMockPlcTarget,
+      virtualDataEnabled: runtimeState.virtualDataEnabled,
+      mockPlcBlocked: isMockPlcTarget && !runtimeState.virtualDataEnabled,
       protocol: runtimeState.protocol,
       plcIp: runtimeState.plcIp,
       plcPort: runtimeState.plcPort,
@@ -465,7 +523,30 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  if (req.method === "POST" && pathname === "/api/plc-poll-once") {
+  if (req.method === "POST" && (pathname === "/api/plc-poll-once" || pathname === "/api/plc-dump/tx-once")) {
+    // [모의 PLC 수신 차단] 127.0.0.1 모의 PLC인데 가상데이터가 OFF이면
+    //  단발 TX 요청이라도 모의 PLC RX를 받지 않고 차단 안내를 돌려줍니다(리듬/일관성 유지).
+    if (isMockPlcTarget && !runtimeState.virtualDataEnabled) {
+      applyMockBlockedState();
+      return sendJson(200, {
+        ok: false,
+        blocked: true,
+        mockPlcBlocked: true,
+        isMockPlc: true,
+        virtualDataEnabled: false,
+        plcConnected: false,
+        protocol: runtimeState.protocol,
+        plcIp: runtimeState.plcIp,
+        plcPort: runtimeState.plcPort,
+        latencyMs: 0,
+        lastPollAt: null,
+        lastError: MOCK_BLOCKED_ERROR,
+        rawPressures: [],
+        rawValves: [],
+        packetLogs: [],
+        dumpWaitingRx: false,
+      });
+    }
     // 1) 기존 버퍼 값 모두 클리어
     runtimeState.dumpWaitingRx = true;
     runtimeState.packetLogs = [];
@@ -606,6 +687,9 @@ wss.on("connection", (ws, req) => {
       type: "INIT_STATE",
       payload: {
         diagnostics: getNetworkDiagnostics(),
+        isMockPlc: isMockPlcTarget,
+        virtualDataEnabled: runtimeState.virtualDataEnabled,
+        mockPlcBlocked: isMockPlcTarget && !runtimeState.virtualDataEnabled,
         towerLamp: usbTowerLamp.getState(),
         channels: runtimeState.channels,
         banks: runtimeState.banks,
@@ -669,7 +753,53 @@ wss.on("connection", (ws, req) => {
         }
       }
 
-      if (type === "SET_VALVE") {
+      if (type === "SET_VIRTUAL_DATA") {
+        // 화면의 '가상데이터 ON/OFF' 스위치를 브릿지 런타임과 동기화합니다.
+        //  · 모의 PLC(127.0.0.1): OFF → 폴링·수신 차단 / ON → 즉시 모의 PLC 수신 재개
+        //  · 실물 PLC: 가상데이터 플래그만 기록하고 실제 PLC 폴링·수신은 항상 정상 유지
+        const nextEnabled = Boolean(payload.enabled);
+        runtimeState.virtualDataEnabled = nextEnabled;
+        if (isMockPlcTarget && !nextEnabled) {
+          applyMockBlockedState();
+          runtimeState.channels = enrichChannelsWithPlcMeta(
+            buildMockBlockedChannels(getSetting("channel_configs", []))
+          );
+        }
+        logAudit(
+          actorTag,
+          "VIRTUAL_DATA_TOGGLE",
+          isMockPlcTarget ? "MOCK_PLC(127.0.0.1)" : "PLCFIELD",
+          isMockPlcTarget
+            ? nextEnabled
+              ? "가상데이터 ON — 모의 PLC 수신 재개"
+              : "가상데이터 OFF — 모의 PLC 수신 차단"
+            : `가상데이터 스위치 ${nextEnabled ? "ON" : "OFF"} (실물 PLC 폴링은 계속 정상 동작)`
+        );
+        console.log(
+          isMockPlcTarget
+            ? nextEnabled
+              ? "🧪 [BRIDGE] 가상데이터 ON — 모의 PLC(127.0.0.1:8502) 수신 재개"
+              : "🚫 [BRIDGE] 가상데이터 OFF — 모의 PLC(127.0.0.1:8502) 수신 차단 (실측대기)"
+            : `🧪 [BRIDGE] 가상데이터 스위치 ${nextEnabled ? "ON" : "OFF"} (실물 PLC 폴링 영향 없음)`
+        );
+        broadcast({
+          type: "VIRTUAL_DATA_SYNC",
+          payload: {
+            enabled: nextEnabled,
+            isMockPlc: isMockPlcTarget,
+            mockPlcBlocked: isMockPlcTarget && !nextEnabled,
+          },
+        });
+        broadcast({
+          type: "REALTIME_TICK",
+          payload: {
+            diagnostics: getNetworkDiagnostics(),
+            towerLamp: usbTowerLamp.getState(),
+            channels: runtimeState.channels,
+            banks: runtimeState.banks,
+          },
+        });
+      } else if (type === "SET_VALVE") {
         const chId = Number(payload.channelId);
         if (!isValidChannelId(chId)) {
           logAudit(actorTag, "INVALID_PARAM", `CH-${payload.channelId}`, "유효하지 않은 채널 번호 요청 차단");
@@ -926,9 +1056,7 @@ let pollTick = 0;
 let consecutivePollFailures = 0;
 let commLostAlerted = false;
 
-setInterval(async () => {
-  if (runtimeState.pollingPaused) return;
-  pollTick += 1;
+async function runPlcPollCycle() {
   try {
     const { pressures, valves, emptyAlarms, supplySwitches, latencyMs } = await readPlcRegisters();
     const wasLost = commLostAlerted;
@@ -972,22 +1100,39 @@ setInterval(async () => {
       }
     }
   }
+}
+
+setInterval(async () => {
+  if (runtimeState.pollingPaused) return;
+  pollTick += 1;
+
+  // [모의 PLC 수신 차단] 127.0.0.1 모의 PLC이면서 화면의 '가상데이터'가 OFF이면 폴링·수신을 완전 차단합니다.
+  //  ※ 이 분기는 isMockPlcTarget === true 일 때만 동작하므로, 실물 PLC(192.168.20.2 등)는
+  //    virtualDataEnabled 값과 무관하게 아래 정상 폴링 경로(runPlcPollCycle)를 100% 그대로 탑니다.
+  const mockBlocked = isMockPlcTarget && !runtimeState.virtualDataEnabled;
+  if (mockBlocked) {
+    applyMockBlockedState();
+  } else {
+    await runPlcPollCycle();
+  }
 
   const channelConfigs = getSetting("channel_configs", []);
   const bankConfigs = getSetting("bank_configs", []);
   const depletionAlarmMode = getSetting("depletion_alarm_mode", "STANDALONE");
 
-  const evaluatedChannels = enrichChannelsWithPlcMeta(
-    evaluateChannels(
-      runtimeState.rawPressures,
-      runtimeState.rawValves,
-      channelConfigs,
-      {
-        emptyAlarms: runtimeState.emptyAlarms,
-        depletionAlarmMode,
-      }
-    )
-  );
+  const evaluatedChannels = mockBlocked
+    ? enrichChannelsWithPlcMeta(buildMockBlockedChannels(channelConfigs))
+    : enrichChannelsWithPlcMeta(
+        evaluateChannels(
+          runtimeState.rawPressures,
+          runtimeState.rawValves,
+          channelConfigs,
+          {
+            emptyAlarms: runtimeState.emptyAlarms,
+            depletionAlarmMode,
+          }
+        )
+      );
 
   // [Fail-Safe] PLC 통신이 살아 있을 때만 자동 절체 엔진 구동 (통신 끊김 중 오절체 원천 차단)
   const evaluatedBanks = enrichBanksWithPlcMeta(
@@ -1005,9 +1150,12 @@ setInterval(async () => {
   runtimeState.banks = evaluatedBanks;
 
   // 통신 두절 상태면 가짜 정상(녹색) 대신 강제 경보(DANGER) 모드로 USB 타워램프 구동
-  const lampRes = runtimeState.plcConnected
-    ? usbTowerLamp.updateFromChannels(evaluatedChannels)
-    : usbTowerLamp.updateFromChannels([{ status: "DANGER" }]);
+  //  (단, 모의 PLC 수신 차단 상태는 작업자가 의도적으로 끈 '실측대기' 상태이므로 경보 없이 대기 등으로 표시)
+  const lampRes = mockBlocked
+    ? usbTowerLamp.updateFromChannels([{ status: "SHUTOFF" }])
+    : runtimeState.plcConnected
+      ? usbTowerLamp.updateFromChannels(evaluatedChannels)
+      : usbTowerLamp.updateFromChannels([{ status: "DANGER" }]);
   if (lampRes.changed) {
     broadcast({ type: "TOWER_LAMP_SYNC", payload: lampRes.state });
   }

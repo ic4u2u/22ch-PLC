@@ -15,6 +15,7 @@ import {
   DepletionAlarmMode,
   DiagnosticsData,
   PressureUnit,
+  formatChannelPressure,
   formatPressureByUnit,
   getCylinderOperationStatus,
   getGasPhysicsMeta,
@@ -272,7 +273,7 @@ export function ChannelDetailModal({
               원시 압력(Raw): {channel.rawBar.toFixed(1)} bar | 현재 보정치:{" "}
               {channel.calibrationOffset >= 0 ? `+${channel.calibrationOffset}` : channel.calibrationOffset} bar | 최종 표시:{" "}
               <strong className="text-cyan-300">
-                {formatPressureByUnit(channel.pressureBar, unit, channel.maxBar)} {getUnitLabel(unit)}
+                {formatChannelPressure(channel, unit)} {getUnitLabel(unit)}
               </strong>
             </p>
           </div>

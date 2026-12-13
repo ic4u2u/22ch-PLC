@@ -15,6 +15,7 @@ import {
   DiagnosticsData,
   LanguageMode,
   PressureUnit,
+  formatChannelPressure,
   formatPressureByUnit,
   getCylinderOperationStatus,
   getDisplayGasName,
@@ -38,6 +39,8 @@ interface SimpleMonitorViewProps {
   onToggleFullscreen: () => void;
   onExitSimpleView: () => void;
   onSelectChannel?: (ch: ChannelData) => void;
+  virtualDataEnabled?: boolean;
+  onToggleVirtualData?: () => void;
 }
 
 /**
@@ -69,6 +72,18 @@ function getCylinderFillStyle(
     depletionAlarmMode === "PLC_LINKED" &&
     !ch.plcEmptyAlarm &&
     ch.pressureBar <= (ch.dangerBar || 7);
+
+  // 압력값이 없는 상태(모의 PLC 수신 차단 · 가상데이터 OFF 등) → 중립 회색 '실측대기'
+  if (ch.pressureUnavailable) {
+    return {
+      pct: 0,
+      top: "#475569",
+      mid: "#334155",
+      bottom: "#1e293b",
+      stroke: "#64748b",
+      label: "실측대기",
+    };
+  }
 
   // 소진경보(단독) 모드의 사용자 지정 운영 상태: 점검중 / 미사용
   const opStatus = getCylinderOperationStatus(ch, depletionAlarmMode);
@@ -155,6 +170,8 @@ export default function SimpleMonitorView({
   onToggleFullscreen,
   onExitSimpleView,
   onSelectChannel,
+  virtualDataEnabled = false,
+  onToggleVirtualData,
 }: SimpleMonitorViewProps) {
   const [dateTimeText, setDateTimeText] = useState("");
   const unitLabel = getUnitLabel(unit);
@@ -282,7 +299,13 @@ export default function SimpleMonitorView({
         chA.supplySwitchOn === false
     );
 
-    const statusBadge = !diagnostics.plcConnected
+    const mockBlockedHere = Boolean(chA.pressureUnavailable || chB.pressureUnavailable);
+    const statusBadge = mockBlockedHere
+      ? {
+          label: "🚫 가상데이터 OFF · 모의 PLC 차단",
+          cls: "border-amber-400/70 bg-gradient-to-b from-amber-500/25 to-slate-900/85 text-amber-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]",
+        }
+      : !diagnostics.plcConnected
       ? {
           label: "⏳ 초기화 중",
           cls: "border-cyan-400/70 bg-gradient-to-b from-cyan-500/30 to-slate-900/85 text-cyan-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.25)] animate-pulse",
@@ -388,7 +411,7 @@ export default function SimpleMonitorView({
                 ? "미사용"
                 : activeOpStatus === "MAINTENANCE" || activeCh.status === "SENSOR_FAULT"
                 ? "점검"
-                : formatPressureByUnit(activeCh.pressureBar, unit, activeCh.maxBar)}
+                : formatChannelPressure(activeCh, unit)}
               <span
                 className="ml-0.5 text-[clamp(0.7rem,0.88vw,1.55rem)] font-black"
                 style={{ color: hasDanger ? "#fb7185" : gasColor }}
@@ -483,9 +506,28 @@ export default function SimpleMonitorView({
           <span className="rounded-xl border border-cyan-400/45 bg-gradient-to-b from-cyan-500/25 to-blue-900/40 px-[clamp(0.65rem,0.85vw,1.5rem)] py-[clamp(0.2rem,0.28vw,0.5rem)] text-[clamp(0.8rem,0.95vw,1.7rem)] font-black text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]">
             인천 제2공장
           </span>
+          {diagnostics.isMockPlc && (
+            <span className="rounded-xl border border-amber-400/60 bg-amber-400/15 px-[clamp(0.5rem,0.6vw,1rem)] py-[clamp(0.15rem,0.22vw,0.4rem)] text-[clamp(0.68rem,0.75vw,1.25rem)] font-black text-amber-300">
+              (모의 PLC · {diagnostics.plcIp || "127.0.0.1"})
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onToggleVirtualData && (
+            <button
+              type="button"
+              onClick={onToggleVirtualData}
+              title="가상 시뮬레이션 데이터 출력 여부를 전환합니다 (초기값 OFF)"
+              className={`rounded-xl border px-3 py-1.5 text-[clamp(0.72rem,0.82vw,1.35rem)] font-extrabold transition-all ${
+                virtualDataEnabled
+                  ? "border-amber-400/70 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30"
+                  : "border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700"
+              }`}
+            >
+              {virtualDataEnabled ? "🧪 가상데이터 ON (끄기)" : "🚫 가상데이터 OFF (실측대기)"}
+            </button>
+          )}
           <div className="flex items-center gap-2 rounded-xl border border-cyan-400/40 bg-slate-950/90 px-3 py-1 font-mono text-[clamp(0.8rem,0.95vw,1.7rem)] font-black text-white shadow-inner">
             <span className="text-cyan-300">📅</span>
             <span className="tabular-nums">{dateTimeText || "----"}</span>
@@ -529,12 +571,20 @@ export default function SimpleMonitorView({
             </div>
             <div
               className={`truncate text-[clamp(0.76rem,0.9vw,1.55rem)] font-black leading-tight ${
-                diagnostics.plcConnected ? "text-emerald-300" : "text-rose-400"
+                diagnostics.mockPlcBlocked
+                  ? "text-amber-300"
+                  : diagnostics.plcConnected
+                    ? "text-emerald-300"
+                    : "text-rose-400"
               }`}
             >
-              {diagnostics.plcConnected
-                ? `정상 연결 (${String(diagnostics.protocol || "MODBUS").split(" ")[0]} · ${Math.round(Number(diagnostics.latencyMs || 0))}ms)`
-                : "통신 재연결 대기중"}
+              {diagnostics.mockPlcBlocked
+                ? `🚫 모의 PLC 차단 · 가상데이터 OFF (${diagnostics.plcIp || "127.0.0.1"})`
+                : diagnostics.plcConnected
+                ? `정상 연결 (${String(diagnostics.protocol || "MODBUS").split(" ")[0]} · ${Math.round(Number(diagnostics.latencyMs || 0))}ms)${diagnostics.isMockPlc ? " · 모의 PLC" : ""}`
+                : diagnostics.isMockPlc
+                  ? `모의 PLC 연결 대기 (${diagnostics.plcIp || "127.0.0.1"})`
+                  : "통신 재연결 대기중"}
             </div>
           </div>
         </div>

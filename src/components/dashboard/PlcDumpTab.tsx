@@ -16,6 +16,10 @@ interface PacketLogItem {
 
 interface PlcDumpResponse {
   plcConnected: boolean;
+  isMockPlc?: boolean;
+  virtualDataEnabled?: boolean;
+  mockPlcBlocked?: boolean;
+  blocked?: boolean;
   protocol: string;
   plcIp: string;
   plcPort: number;
@@ -444,6 +448,17 @@ export default function PlcDumpTab({
         </div>
       </div>
 
+      {/* 모의 PLC(127.0.0.1:8502) 수신 차단 안내 (브릿지는 연결됨) */}
+      {bridgeAvailable && dump && (dump.mockPlcBlocked ?? (dump.isMockPlc && !virtualDataEnabled)) && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-950/30 px-4 py-3 text-xs leading-relaxed text-amber-200">
+          <span className="font-extrabold text-amber-300">🚫 가상 OFF · 모의 PLC 차단됨:</span>{" "}
+          모의 PLC({dump.plcIp}:{dump.plcPort}) RX 수신을 중단했습니다. 22워드 버퍼는{" "}
+          <span className="font-mono text-slate-100">--.- bar</span> 클리어 상태로 유지되며, 패킷 덤프에도 모의 데이터가 쌓이지 않습니다.
+          모의 PLC 데이터를 다시 보려면 상단{" "}
+          <span className="font-extrabold text-amber-100">🧪 가상데이터 ON</span>을 누르세요.
+        </div>
+      )}
+
       {/* 브릿지 미연결(HTTPS 클라우드 접속 등) 안내 배너 */}
       {!bridgeAvailable && (
         <div
@@ -495,6 +510,8 @@ export default function PlcDumpTab({
               ) : (
                 <span className="text-slate-300">🚫 가상 OFF · 브릿지 미연결</span>
               )
+            ) : dump && (dump.mockPlcBlocked ?? (dump.isMockPlc && !virtualDataEnabled)) ? (
+              <span className="text-amber-300">🚫 가상 OFF · 모의 PLC 차단됨</span>
             ) : dump?.plcConnected ? (
               <span className="text-emerald-400">🟢 연결됨 (정상 수신)</span>
             ) : (
@@ -506,6 +523,7 @@ export default function PlcDumpTab({
           <div className="text-[11px] text-slate-400">프로토콜 / 대상 PLC</div>
           <div className="mt-1 font-mono text-sm font-bold text-cyan-300">
             {dump ? `${dump.protocol} · ${dump.plcIp}:${dump.plcPort}` : "XGT · 192.168.20.2:2004"}
+            {dump?.isMockPlc ? " (모의 PLC)" : ""}
           </div>
         </div>
         <div className="rounded-xl border border-slate-800 bg-slate-950 p-3">
@@ -523,8 +541,17 @@ export default function PlcDumpTab({
       </div>
 
       {dump?.lastError && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-2.5 text-xs text-rose-200">
-          ⚠️ 최근 통신 오류: <span className="font-mono">{dump.lastError}</span>
+        <div
+          className={`rounded-xl border px-4 py-2.5 text-xs ${
+            dump.mockPlcBlocked ?? (dump.isMockPlc && !virtualDataEnabled)
+              ? "border-amber-500/40 bg-amber-950/30 text-amber-200"
+              : "border-rose-500/40 bg-rose-950/30 text-rose-200"
+          }`}
+        >
+          {dump.mockPlcBlocked ?? (dump.isMockPlc && !virtualDataEnabled)
+            ? "⏳ 모의 PLC 수신 차단 상태: "
+            : "⚠️ 최근 통신 오류: "}
+          <span className="font-mono">{dump.lastError}</span>
         </div>
       )}
 

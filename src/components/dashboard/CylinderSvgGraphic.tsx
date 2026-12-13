@@ -13,6 +13,7 @@ import {
   LanguageMode,
   PressureUnit,
   formatChannelCode,
+  formatChannelPressure,
   formatPressureByUnit,
   getBankFacilityMeta,
   getDisplayGasName,
@@ -66,6 +67,16 @@ export default function CylinderPairCard({
 
   // 상태별 실린더 액체 색상 결정 (중복 단어 없이 4글자 핵심 상태 배지로 정돈)
   const getCylinderColors = (ch: ChannelData) => {
+    // 압력값이 없는 상태(모의 PLC 수신 차단 · 가상데이터 OFF 등) → 중립 회색 '실측대기'
+    if (ch.pressureUnavailable) {
+      return {
+        top: "#475569",
+        bottom: "#1e293b",
+        stroke: "#64748b",
+        glow: "none",
+        badge: "⏸️ 실측대기",
+      };
+    }
     // 소진경보(단독) 운영 상태: 점검중 / 사용안함
     const opStatus = ch.depletionAlarmMode === "PLC_LINKED" ? "NORMAL" : ch.operationStatus;
     if (opStatus === "UNUSED") {
@@ -277,7 +288,7 @@ export default function CylinderPairCard({
                 </div>
               ) : (
                 <div className="mt-0.5 whitespace-nowrap font-mono tabular-nums text-xl sm:text-2xl font-black tracking-tight text-white">
-                  {formatPressureByUnit(chA.pressureBar, unit, chA.maxBar)}
+                  {formatChannelPressure(chA, unit)}
                   <span className="ml-0.5 text-[10px] text-slate-400">
                     {unitLabel}
                   </span>
@@ -474,7 +485,7 @@ export default function CylinderPairCard({
                 </div>
               ) : (
                 <div className="mt-0.5 whitespace-nowrap font-mono tabular-nums text-xl sm:text-2xl font-black tracking-tight text-white">
-                  {formatPressureByUnit(chB.pressureBar, unit, chB.maxBar)}
+                  {formatChannelPressure(chB, unit)}
                   <span className="ml-0.5 text-[10px] text-slate-400">
                     {unitLabel}
                   </span>

@@ -11,6 +11,7 @@ import {
   ChannelData,
   PressureUnit,
   formatChannelCode,
+  formatChannelPressure,
   formatPressureByUnit,
   getCylinderOperationStatus,
   getUnitLabel,
@@ -158,7 +159,7 @@ export default function FloorplanGuidePanel({
                 <span className="font-mono text-amber-200">
                   {ch.status === "SENSOR_FAULT"
                     ? "센서점검"
-                    : `${formatPressureByUnit(ch.pressureBar, unit, ch.maxBar)}${unitLabel}`}
+                    : `${formatChannelPressure(ch, unit)}${unitLabel}`}
                 </span>
               </button>
             ))}

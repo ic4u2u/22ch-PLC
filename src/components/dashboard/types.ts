@@ -93,6 +93,8 @@ export interface ChannelData {
   operationStatus?: CylinderOperationStatus; // 소진경보(단독) 모드에서만 적용: 정상운영/점검중/사용안함
   isUnwiredSensor?: boolean;
   supplySwitchOn?: boolean;
+  // 모의 PLC 수신 차단(가상데이터 OFF) 등으로 실측 압력값이 없는 상태 → 화면에 "--.-"로 표시
+  pressureUnavailable?: boolean;
 }
 
 /**
@@ -236,6 +238,9 @@ export interface DiagnosticsData {
   primaryLanIp: string;
   plcConnected: boolean;
   plcRxActive?: boolean;
+  isMockPlc?: boolean;
+  virtualDataEnabled?: boolean;
+  mockPlcBlocked?: boolean;
   protocol: string;
   plcIp: string;
   plcPort: number;
@@ -381,6 +386,20 @@ export function formatPressureByUnit(
   }
   const pct = Math.max(0, Math.min(100, (safeBar / (maxBar || 150)) * 100));
   return pct.toFixed(0);
+}
+
+/**
+ * 채널 압력 표시 전용 포맷터
+ * - 서버(브릿지)가 pressureUnavailable(모의 PLC 수신 차단·가상데이터 OFF 등)을 알리면 "--.-"로 표시합니다.
+ * - 실측값이 있으면 단위 변환 포맷을 그대로 사용합니다.
+ */
+export function formatChannelPressure(
+  ch: Pick<ChannelData, "pressureBar" | "maxBar" | "pressureUnavailable">,
+  unit: PressureUnit,
+  maxBar?: number
+): string {
+  if (ch.pressureUnavailable) return "--.-";
+  return formatPressureByUnit(ch.pressureBar, unit, maxBar ?? ch.maxBar);
 }
 
 export function getUnitLabel(unit: PressureUnit): string {

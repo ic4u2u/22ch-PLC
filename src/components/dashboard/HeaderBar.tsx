@@ -136,19 +136,33 @@ export default function HeaderBar({
                     diagnostics.plcConnected &&
                     diagnostics.plcRxActive !== false
                 );
+                // 모의 PLC(127.0.0.1) 여부 — 실제 현장 PLC(192.168.20.2)와 혼동 방지 표기
+                const isMockPlc = Boolean(diagnostics.isMockPlc) || diagnostics.plcIp === "127.0.0.1";
+                const isMockBlocked = isMockPlc && !virtualDataEnabled;
                 return (
+                  <>
                   <span className="inline-flex items-center gap-1.5 font-medium whitespace-nowrap">
                     <span
                       className={`h-2.5 w-2.5 rounded-full ${
                         isPlcRxConnected
                           ? "bg-emerald-400 animate-pulse"
-                          : "bg-rose-500"
+                          : isMockBlocked
+                            ? "bg-amber-400"
+                            : "bg-rose-500"
                       }`}
                     />
                     {isPlcRxConnected
-                      ? `PLC RX 수신 중 (${diagnostics.protocol} ${diagnostics.plcIp}:${diagnostics.plcPort} · ${diagnostics.latencyMs}ms)`
-                      : `PLC RX 미수신 · 연결 대기 (${diagnostics.plcIp}:${diagnostics.plcPort})`}
+                      ? `PLC RX 수신 중 (${diagnostics.protocol} ${diagnostics.plcIp}:${diagnostics.plcPort} · ${diagnostics.latencyMs}ms)${isMockPlc ? " · 모의 PLC" : ""}`
+                      : isMockBlocked
+                        ? `🚫 모의 PLC 수신 차단 · 가상데이터 OFF (${diagnostics.plcIp}:${diagnostics.plcPort})`
+                        : `PLC RX 미수신 · 연결 대기 (${diagnostics.plcIp}:${diagnostics.plcPort})`}
                   </span>
+                  {isMockPlc && (
+                    <span className="inline-flex items-center rounded border border-amber-400/60 bg-amber-400/15 px-1.5 py-0.5 font-mono text-[10px] font-black text-amber-300 whitespace-nowrap">
+                      (모의 PLC · 127.0.0.1)
+                    </span>
+                  )}
+                  </>
                 );
               })()}
               {onToggleVirtualData && (

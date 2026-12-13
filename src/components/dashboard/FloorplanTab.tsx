@@ -15,6 +15,7 @@ import {
   ChannelData,
   PressureUnit,
   formatChannelCode,
+  formatChannelPressure,
   formatPressureByUnit,
   getGasPhysicsMeta,
   getUnitLabel,
@@ -193,7 +194,7 @@ export default function FloorplanTab({
                   isOpen ? "text-white drop-shadow-[0_0_6px_rgba(255,255,255,0.35)]" : "text-slate-400"
                 }`}
               >
-                {formatPressureByUnit(ch.pressureBar, unit, ch.maxBar)}
+                {formatChannelPressure(ch, unit)}
                 <span className={`ml-0.5 text-[10px] font-bold ${isOpen ? "text-cyan-300" : "text-slate-500"}`}>
                   {unitLabel}
                 </span>
@@ -370,7 +371,7 @@ export default function FloorplanTab({
                 {ch.gasCode} [{ch.side}통]
               </div>
               <div className="font-mono text-xs font-black">
-                {formatPressureByUnit(ch.pressureBar, unit, ch.maxBar)} {unitLabel}
+                {formatChannelPressure(ch, unit)} {unitLabel}
               </div>
             </div>
           ))}
