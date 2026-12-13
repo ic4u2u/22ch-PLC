@@ -327,6 +327,7 @@ export default function Dashboard24() {
           status: "SHUTOFF",
           faultReason: null,
           remainingText: "가상데이터 OFF · 실측대기",
+          pressureUnavailable: true,
         }))
       );
     } catch {}
@@ -359,6 +360,7 @@ export default function Dashboard24() {
               status: "SHUTOFF",
               faultReason: null,
               remainingText: "가상데이터 OFF · 실측대기",
+              pressureUnavailable: true,
             }))
           );
         }
@@ -377,6 +379,7 @@ export default function Dashboard24() {
                 status: init.status,
                 faultReason: init.faultReason,
                 remainingText: init.remainingText,
+                pressureUnavailable: false,
               };
             })
           );
