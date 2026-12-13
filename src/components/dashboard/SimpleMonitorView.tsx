@@ -205,6 +205,7 @@ export default function SimpleMonitorView({
   ).length;
   const attentionChannels = channels.filter(
     (c) =>
+      !c.pressureUnavailable &&
       getCylinderOperationStatus(c, depletionAlarmMode) === "NORMAL" &&
       (c.status === "DANGER" ||
         c.status === "SENSOR_FAULT" ||
