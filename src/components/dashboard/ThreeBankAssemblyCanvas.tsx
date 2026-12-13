@@ -38,6 +38,9 @@ interface BankAssemblyInstance {
   isBEmpty: boolean;
   opA: CylinderOperationStatus;
   opB: CylinderOperationStatus;
+  // 실측 압력 미수신(가상데이터 OFF + PLC 미연결 · 모의 PLC 차단) → 수치·유체 애니메이션 표시 안 함
+  aUnavailable: boolean;
+  bUnavailable: boolean;
 }
 
 interface CylinderRig {
@@ -729,11 +732,14 @@ function resolveColor(
   isWarn: boolean,
   isEmpty: boolean,
   gasColor: string,
-  opStatus: CylinderOperationStatus = "NORMAL"
+  opStatus: CylinderOperationStatus = "NORMAL",
+  unavailable = false
 ) {
   // 소진경보(단독) 운영 상태: 사용안함은 무채색, 점검중은 보라색으로 표시
   if (opStatus === "UNUSED") return new THREE.Color("#475569");
   if (opStatus === "MAINTENANCE") return new THREE.Color("#a855f7");
+  // 실측 미수신(실측대기)은 가스 고유색·경보색 대신 중립 회색
+  if (unavailable) return new THREE.Color("#475569");
   if (isDanger || isEmpty) return new THREE.Color("#f43f5e");
   if (isFault) return new THREE.Color("#a855f7");
   if (isWarn) return new THREE.Color("#f59e0b");
@@ -746,7 +752,9 @@ function updateCylinderRig(
   color: THREE.Color,
   isOpen: boolean,
   isAlert: boolean,
-  animTime: number
+  animTime: number,
+  opStatus: CylinderOperationStatus = "NORMAL",
+  unavailable = false
 ) {
   const safePct = Math.max(0.03, Math.min(1, pct / 100));
   const fillHeight = Math.max(0.08, safePct * (CYL_BODY_HEIGHT - 0.06));
@@ -766,10 +774,15 @@ function updateCylinderRig(
     rig.ringMat.color.set("#10b981");
     rig.ringMat.emissive.set("#10b981");
     rig.ringMat.emissiveIntensity = 1.0;
+  } else if (opStatus === "MAINTENANCE") {
+    // 점검중: 실린더 본체(보라)와 바닥 링도 보라로 통일
+    rig.ringMat.color.set("#a855f7");
+    rig.ringMat.emissive.set("#a855f7");
+    rig.ringMat.emissiveIntensity = 0.65;
   } else {
-    rig.ringMat.color.set("#475569");
+    rig.ringMat.color.set(unavailable || opStatus === "UNUSED" ? "#334155" : "#475569");
     rig.ringMat.emissive.set("#1e293b");
-    rig.ringMat.emissiveIntensity = 0.25;
+    rig.ringMat.emissiveIntensity = unavailable ? 0.1 : 0.25;
   }
 
   // 밸브 핸드휠: 공급중이면 천천히 회전
@@ -803,6 +816,52 @@ function updateCylinderRig(
 }
 
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
+
+/** 배관·게이지 테두리 색: 공급중=초록 / 점검중=보라 / 미사용·실측대기·차단=회색 */
+function sideLineColor(
+  supply: boolean,
+  opStatus: CylinderOperationStatus,
+  unavailable: boolean
+): string {
+  if (supply) return "#10b981";
+  if (opStatus === "MAINTENANCE") return "#a855f7";
+  if (opStatus === "UNUSED" || unavailable) return "#475569";
+  return "#475569";
+}
+
+function applyPipeMaterial(
+  mat: THREE.MeshStandardMaterial,
+  supply: boolean,
+  opStatus: CylinderOperationStatus,
+  unavailable: boolean
+) {
+  if (supply) {
+    mat.color.set("#10b981");
+    mat.emissive.set("#059669");
+    mat.emissiveIntensity = 0.45;
+    mat.opacity = 0.48;
+    mat.depthWrite = false;
+  } else if (opStatus === "MAINTENANCE") {
+    // 점검중 라인: 보라색 + 약한 발광으로 '공급중(초록)'과 확실히 구분
+    mat.color.set("#a855f7");
+    mat.emissive.set("#9333ea");
+    mat.emissiveIntensity = 0.4;
+    mat.opacity = 0.72;
+    mat.depthWrite = false;
+  } else if (opStatus === "UNUSED" || unavailable) {
+    mat.color.set("#334155");
+    mat.emissive.set("#000000");
+    mat.emissiveIntensity = 0;
+    mat.opacity = 0.92;
+    mat.depthWrite = true;
+  } else {
+    mat.color.set("#475569");
+    mat.emissive.set("#000000");
+    mat.emissiveIntensity = 0;
+    mat.opacity = 0.92;
+    mat.depthWrite = true;
+  }
+}
 
 function updateFlowBeads(
   beads: THREE.Mesh[],
@@ -839,7 +898,8 @@ function drawOverlayHud(
     isAlert: boolean,
     opStatus: CylinderOperationStatus
   ) => {
-    const capW = 58;
+    // '실측대기'처럼 3글자 이상인 문구도 잘리지 않게 캡슐 폭을 늘립니다.
+    const capW = text.length >= 3 ? 78 : text.length === 2 ? 62 : 58;
     const capH = 26;
     const capX = cx - capW / 2;
     const capY = badgeY - capH / 2;
@@ -864,7 +924,7 @@ function drawOverlayHud(
 
     const isText = text.length > 1;
     ctx.font = isText
-      ? "900 16px ui-sans-serif, system-ui, 'Malgun Gothic', sans-serif"
+      ? `900 ${text.length >= 3 ? 14 : 16}px ui-sans-serif, system-ui, 'Malgun Gothic', sans-serif`
       : "900 18px ui-monospace, SFMono-Regular, Menlo, monospace";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -881,13 +941,19 @@ function drawOverlayHud(
   };
 
   const badgeY = pxY(1.35);
-  const opText = (op: CylinderOperationStatus, pct: number) =>
-    op === "UNUSED" ? "미사용" : op === "MAINTENANCE" ? "점검" : `${Math.round(pct)}%`;
+  const opText = (op: CylinderOperationStatus, pct: number, unavailable: boolean) =>
+    op === "UNUSED"
+      ? "미사용"
+      : op === "MAINTENANCE"
+        ? "점검"
+        : unavailable
+          ? "실측대기"
+          : `${Math.round(pct)}%`;
 
   drawCylinderBadge(
     pxX(-CYL_X),
     badgeY,
-    opText(inst.opA, inst.pctA),
+    opText(inst.opA, inst.pctA, inst.aUnavailable),
     inst.isAOpen,
     inst.isADanger || inst.isAFault || inst.isAEmpty,
     inst.opA
@@ -895,7 +961,7 @@ function drawOverlayHud(
   drawCylinderBadge(
     pxX(CYL_X),
     badgeY,
-    opText(inst.opB, inst.pctB),
+    opText(inst.opB, inst.pctB, inst.bUnavailable),
     inst.isBOpen,
     inst.isBDanger || inst.isBFault || inst.isBEmpty,
     inst.opB
@@ -927,10 +993,15 @@ function draw2DFallback(
   ctx.strokeStyle = "#cbd5e1";
   ctx.stroke();
 
-  // 좌우 배관 (실린더 밸브 → 레귤레이터)
-  const drawPipe = (xSide: number, isOpen: boolean) => {
+  // 좌우 배관 (실린더 밸브 → 레귤레이터): 공급중=초록 / 점검중=보라 / 미사용·실측대기·차단=회색
+  const drawPipe = (
+    xSide: number,
+    isOpen: boolean,
+    opStatus: CylinderOperationStatus,
+    unavailable: boolean
+  ) => {
     ctx.lineWidth = 5;
-    ctx.strokeStyle = isOpen ? "#10b981" : "#475569";
+    ctx.strokeStyle = sideLineColor(isOpen, opStatus, unavailable);
     ctx.beginPath();
     ctx.moveTo(pxX(xSide * CYL_X), pxY(valveTopY));
     ctx.lineTo(pxX(xSide * (CYL_X + 0.45)), pxY(valveTopY + 0.1));
@@ -938,8 +1009,8 @@ function draw2DFallback(
     ctx.lineTo(pxX(xSide * 0.92), regBottomPx);
     ctx.stroke();
   };
-  drawPipe(-1, inst.isAOpen);
-  drawPipe(1, inst.isBOpen);
+  drawPipe(-1, inst.isAOpen, inst.opA, inst.aUnavailable);
+  drawPipe(1, inst.isBOpen, inst.opB, inst.bUnavailable);
 
   // 출구 배관
   ctx.strokeStyle = inst.isAOpen || inst.isBOpen ? "#38bdf8" : "#475569";
@@ -948,15 +1019,26 @@ function draw2DFallback(
   ctx.lineTo(pxX(0), pxY(REG_Y + REG_H / 2 + 0.34));
   ctx.stroke();
 
-  // 게이지 바늘 (고대비 화이트 다이얼 + 컬러 구간 호)
-  const drawGauge = (gx: number, pct: number, active: boolean) => {
+  // 게이지 바늘 (고대비 화이트 다이얼 + 컬러 구간 호) — 비공급(점검·미사용·실측대기·차단)은 0 위치로 복귀
+  const drawGauge = (
+    gx: number,
+    pct: number,
+    active: boolean,
+    opStatus: CylinderOperationStatus,
+    unavailable: boolean
+  ) => {
     const r = 0.31 * PX_PER_UNIT;
+    const rimColor = active
+      ? "#10b981"
+      : opStatus === "MAINTENANCE"
+        ? "#c084fc"
+        : "#cbd5e1";
     ctx.beginPath();
     ctx.arc(gx, gaugeY, r, 0, Math.PI * 2);
     ctx.fillStyle = "#f8fafc";
     ctx.fill();
     ctx.lineWidth = 3;
-    ctx.strokeStyle = active ? "#10b981" : "#cbd5e1";
+    ctx.strokeStyle = rimColor;
     ctx.stroke();
 
     // 저압 빨강 호
@@ -973,11 +1055,18 @@ function draw2DFallback(
     ctx.strokeStyle = "#10b981";
     ctx.stroke();
 
-    const angle = (-125 + (pct / 100) * 250) * (Math.PI / 180);
+    const needlePct = active ? pct : 0;
+    const angle = (-125 + (needlePct / 100) * 250) * (Math.PI / 180);
     ctx.beginPath();
     ctx.moveTo(gx, gaugeY);
     ctx.lineTo(gx + Math.sin(angle) * 0.23 * PX_PER_UNIT, gaugeY - Math.cos(angle) * 0.23 * PX_PER_UNIT);
-    ctx.strokeStyle = active ? "#059669" : "#dc2626";
+    ctx.strokeStyle = active
+      ? "#059669"
+      : opStatus === "MAINTENANCE"
+        ? "#a855f7"
+        : unavailable || opStatus === "UNUSED"
+          ? "#64748b"
+          : "#dc2626";
     ctx.lineWidth = 2.8;
     ctx.stroke();
 
@@ -987,8 +1076,8 @@ function draw2DFallback(
     ctx.fill();
   };
 
-  drawGauge(pxX(-0.96), inst.pctA, inst.isAOpen);
-  drawGauge(pxX(0.96), inst.pctB, inst.isBOpen);
+  drawGauge(pxX(-0.96), inst.pctA, inst.isAOpen, inst.opA, inst.aUnavailable);
+  drawGauge(pxX(0.96), inst.pctB, inst.isBOpen, inst.opB, inst.bUnavailable);
 
   // 중앙 셀렉터
   ctx.beginPath();
@@ -999,11 +1088,17 @@ function draw2DFallback(
   ctx.strokeStyle = "#38bdf8";
   ctx.stroke();
   const dialAngle =
-    inst.isAOpen && !inst.isBOpen ? -0.75 : inst.isBOpen && !inst.isAOpen ? 0.75 : 0;
+    inst.isAOpen && !inst.isBOpen
+      ? -0.75
+      : inst.isBOpen && !inst.isAOpen
+        ? 0.75
+        : inst.isAOpen && inst.isBOpen
+          ? 0
+          : Math.PI;
   ctx.beginPath();
   ctx.moveTo(pxX(0), gaugeY);
   ctx.lineTo(pxX(0) + Math.sin(dialAngle) * 0.18 * PX_PER_UNIT, gaugeY - Math.cos(dialAngle) * 0.18 * PX_PER_UNIT);
-  ctx.strokeStyle = "#34d399";
+  ctx.strokeStyle = inst.isAOpen || inst.isBOpen ? "#34d399" : "#64748b";
   ctx.lineWidth = 3.5;
   ctx.stroke();
 
@@ -1013,7 +1108,8 @@ function draw2DFallback(
     pct: number,
     open: boolean,
     alert: boolean,
-    opStatus: CylinderOperationStatus
+    opStatus: CylinderOperationStatus,
+    unavailable: boolean
   ) => {
     const w = CYL_R * 2 * PX_PER_UNIT;
     const topPx = pxY(CYL_BODY_BOTTOM + CYL_BODY_HEIGHT);
@@ -1023,9 +1119,11 @@ function draw2DFallback(
         ? "#475569"
         : opStatus === "MAINTENANCE"
           ? "#a855f7"
-          : alert
-            ? "#f43f5e"
-            : inst.gasColor || "#38bdf8";
+          : unavailable
+            ? "#475569"
+            : alert
+              ? "#f43f5e"
+              : inst.gasColor || "#38bdf8";
 
     ctx.beginPath();
     ctx.roundRect(cx - w / 2, topPx, w, bottomPx - topPx, [Math.min(28, w / 2), Math.min(28, w / 2), 6, 6]);
@@ -1057,8 +1155,22 @@ function draw2DFallback(
     }
   };
 
-  drawCyl(pxX(-CYL_X), inst.pctA, inst.isAOpen, inst.isADanger || inst.isAEmpty, inst.opA);
-  drawCyl(pxX(CYL_X), inst.pctB, inst.isBOpen, inst.isBDanger || inst.isBEmpty, inst.opB);
+  drawCyl(
+    pxX(-CYL_X),
+    inst.pctA,
+    inst.isAOpen,
+    inst.isADanger || inst.isAEmpty,
+    inst.opA,
+    inst.aUnavailable
+  );
+  drawCyl(
+    pxX(CYL_X),
+    inst.pctB,
+    inst.isBOpen,
+    inst.isBDanger || inst.isBEmpty,
+    inst.opB,
+    inst.bUnavailable
+  );
   ctx.restore();
 
   drawOverlayHud(ctx, inst);
@@ -1168,7 +1280,8 @@ function startRenderLoop() {
         inst.isAWarn,
         inst.isAEmpty,
         inst.gasColor,
-        inst.opA
+        inst.opA,
+        inst.aUnavailable
       );
       const colB = resolveColor(
         inst.isBDanger,
@@ -1176,59 +1289,117 @@ function startRenderLoop() {
         inst.isBWarn,
         inst.isBEmpty,
         inst.gasColor,
-        inst.opB
+        inst.opB,
+        inst.bUnavailable
       );
 
-      const aInService = inst.opA === "NORMAL";
-      const bInService = inst.opB === "NORMAL";
+      // 점검중·미사용·실측대기 실린더는 밸브가 열려 있어도 공급중으로 취급하지 않음
+      const aInService = inst.opA === "NORMAL" && !inst.aUnavailable;
+      const bInService = inst.opB === "NORMAL" && !inst.bUnavailable;
+      const aSupply = inst.isAOpen && aInService;
+      const bSupply = inst.isBOpen && bInService;
 
       updateCylinderRig(
         cylA,
         inst.pctA,
         colA,
-        inst.isAOpen && aInService,
+        aSupply,
         aInService && (inst.isADanger || inst.isAFault || inst.isAEmpty),
-        engine!.animTime
+        engine!.animTime,
+        inst.opA,
+        inst.aUnavailable
       );
       updateCylinderRig(
         cylB,
         inst.pctB,
         colB,
-        inst.isBOpen && bInService,
+        bSupply,
         bInService && (inst.isBDanger || inst.isBFault || inst.isBEmpty),
-        engine!.animTime
+        engine!.animTime,
+        inst.opB,
+        inst.bUnavailable
       );
 
-      // 배관 발광: 점검중·사용안함 실린더 라인은 공급중으로 표시하지 않음
       // 압력 게이지 바늘 회전 (0% = +125deg, 100% = -125deg)
-      const radA = ((125 - (Math.max(0, Math.min(100, inst.pctA)) / 100) * 250) * Math.PI) / 180;
-      const radB = ((125 - (Math.max(0, Math.min(100, inst.pctB)) / 100) * 250) * Math.PI) / 180;
+      // · 미공급(점검중·미사용·실측대기·차단)은 바늘을 0 위치로 내려 차단 상태를 표시
+      const aPctForNeedle = aSupply ? Math.max(0, Math.min(100, inst.pctA)) : 0;
+      const bPctForNeedle = bSupply ? Math.max(0, Math.min(100, inst.pctB)) : 0;
+      const radA = ((125 - (aPctForNeedle / 100) * 250) * Math.PI) / 180;
+      const radB = ((125 - (bPctForNeedle / 100) * 250) * Math.PI) / 180;
       needleAPivot.rotation.z = radA;
       needleBPivot.rotation.z = radB;
 
-      needleAMat.color.set(inst.isAOpen ? "#059669" : "#dc2626");
-      needleAMat.emissive.set(inst.isAOpen ? "#047857" : "#b91c1c");
-      needleBMat.color.set(inst.isBOpen ? "#059669" : "#dc2626");
-      needleBMat.emissive.set(inst.isBOpen ? "#047857" : "#b91c1c");
+      const needleColorA = aSupply
+        ? "#059669"
+        : inst.opA === "MAINTENANCE"
+          ? "#a855f7"
+          : inst.aUnavailable || inst.opA === "UNUSED"
+            ? "#64748b"
+            : "#dc2626";
+      const needleColorB = bSupply
+        ? "#059669"
+        : inst.opB === "MAINTENANCE"
+          ? "#a855f7"
+          : inst.bUnavailable || inst.opB === "UNUSED"
+            ? "#64748b"
+            : "#dc2626";
+      const needleEmissiveA = aSupply
+        ? "#047857"
+        : inst.opA === "MAINTENANCE"
+          ? "#c084fc"
+          : "#1e293b";
+      const needleEmissiveB = bSupply
+        ? "#047857"
+        : inst.opB === "MAINTENANCE"
+          ? "#c084fc"
+          : "#1e293b";
 
-      gaugeRingAMat.color.set(inst.isAOpen ? "#34d399" : "#94a3b8");
-      gaugeRingAMat.emissive.set(inst.isAOpen ? "#10b981" : "#000000");
-      gaugeRingAMat.emissiveIntensity = inst.isAOpen ? 0.85 : 0;
+      needleAMat.color.set(needleColorA);
+      needleAMat.emissive.set(needleEmissiveA);
+      needleAMat.emissiveIntensity = aSupply || inst.opA === "MAINTENANCE" ? 0.85 : 0.25;
+      needleBMat.color.set(needleColorB);
+      needleBMat.emissive.set(needleEmissiveB);
+      needleBMat.emissiveIntensity = bSupply || inst.opB === "MAINTENANCE" ? 0.85 : 0.25;
 
-      gaugeRingBMat.color.set(inst.isBOpen ? "#34d399" : "#94a3b8");
-      gaugeRingBMat.emissive.set(inst.isBOpen ? "#10b981" : "#000000");
-      gaugeRingBMat.emissiveIntensity = inst.isBOpen ? 0.85 : 0;
+      // 게이지 테두리: 공급중=초록 발광 / 점검중=보라 발광 / 미사용·실측대기=회색
+      if (aSupply) {
+        gaugeRingAMat.color.set("#34d399");
+        gaugeRingAMat.emissive.set("#10b981");
+        gaugeRingAMat.emissiveIntensity = 0.85;
+      } else if (inst.opA === "MAINTENANCE") {
+        gaugeRingAMat.color.set("#c084fc");
+        gaugeRingAMat.emissive.set("#a855f7");
+        gaugeRingAMat.emissiveIntensity = 0.65;
+      } else {
+        gaugeRingAMat.color.set(inst.opA === "UNUSED" || inst.aUnavailable ? "#64748b" : "#94a3b8");
+        gaugeRingAMat.emissive.set("#000000");
+        gaugeRingAMat.emissiveIntensity = 0;
+      }
+
+      if (bSupply) {
+        gaugeRingBMat.color.set("#34d399");
+        gaugeRingBMat.emissive.set("#10b981");
+        gaugeRingBMat.emissiveIntensity = 0.85;
+      } else if (inst.opB === "MAINTENANCE") {
+        gaugeRingBMat.color.set("#c084fc");
+        gaugeRingBMat.emissive.set("#a855f7");
+        gaugeRingBMat.emissiveIntensity = 0.65;
+      } else {
+        gaugeRingBMat.color.set(inst.opB === "UNUSED" || inst.bUnavailable ? "#64748b" : "#94a3b8");
+        gaugeRingBMat.emissive.set("#000000");
+        gaugeRingBMat.emissiveIntensity = 0;
+      }
 
       // 중앙 셀렉터 다이얼 방향 (좌측 A 공급=+42deg, 우측 B 공급=-42deg, 동시=0deg, 차단=180deg)
-      if (inst.isAOpen && !inst.isBOpen) {
+      if (aSupply && !bSupply) {
         dialPivot.rotation.z = (42 * Math.PI) / 180;
         dialMat.color.set("#34d399");
         dialMat.emissive.set("#10b981");
-      } else if (inst.isBOpen && !inst.isAOpen) {
+      } else if (bSupply && !aSupply) {
         dialPivot.rotation.z = (-42 * Math.PI) / 180;
         dialMat.color.set("#34d399");
         dialMat.emissive.set("#10b981");
-      } else if (inst.isAOpen && inst.isBOpen) {
+      } else if (aSupply && bSupply) {
         dialPivot.rotation.z = 0;
         dialMat.color.set("#38bdf8");
         dialMat.emissive.set("#0ea5e9");
@@ -1239,35 +1410,11 @@ function startRenderLoop() {
       }
 
       // 배관 발광 상태 (공급중인 라인은 반투명 글래스 튜브로 내부 스트림이 투과되어 보임)
-      if (inst.isAOpen) {
-        pipeAMat.color.set("#10b981");
-        pipeAMat.emissive.set("#059669");
-        pipeAMat.emissiveIntensity = 0.45;
-        pipeAMat.opacity = 0.48;
-        pipeAMat.depthWrite = false;
-      } else {
-        pipeAMat.color.set("#475569");
-        pipeAMat.emissive.set("#000000");
-        pipeAMat.emissiveIntensity = 0;
-        pipeAMat.opacity = 0.92;
-        pipeAMat.depthWrite = true;
-      }
+      //  · 점검중=보라 / 미사용·실측대기·차단=회색으로 확실히 구분
+      applyPipeMaterial(pipeAMat, aSupply, inst.opA, inst.aUnavailable);
+      applyPipeMaterial(pipeBMat, bSupply, inst.opB, inst.bUnavailable);
 
-      if (inst.isBOpen) {
-        pipeBMat.color.set("#10b981");
-        pipeBMat.emissive.set("#059669");
-        pipeBMat.emissiveIntensity = 0.45;
-        pipeBMat.opacity = 0.48;
-        pipeBMat.depthWrite = false;
-      } else {
-        pipeBMat.color.set("#475569");
-        pipeBMat.emissive.set("#000000");
-        pipeBMat.emissiveIntensity = 0;
-        pipeBMat.opacity = 0.92;
-        pipeBMat.depthWrite = true;
-      }
-
-      const anySupply = (inst.isAOpen && aInService) || (inst.isBOpen && bInService);
+      const anySupply = aSupply || bSupply;
       if (anySupply) {
         pipeOutMat.color.set("#0ea5e9");
         pipeOutMat.emissive.set("#0284c7");
@@ -1282,8 +1429,8 @@ function startRenderLoop() {
         pipeOutMat.depthWrite = true;
       }
 
-      updateFlowBeads(flowBeadsA, curveA, inst.isAOpen && aInService, "#6ee7b7", engine!.animTime, 0.85);
-      updateFlowBeads(flowBeadsB, curveB, inst.isBOpen && bInService, "#6ee7b7", engine!.animTime, 0.85);
+      updateFlowBeads(flowBeadsA, curveA, aSupply, "#6ee7b7", engine!.animTime, 0.85);
+      updateFlowBeads(flowBeadsB, curveB, bSupply, "#6ee7b7", engine!.animTime, 0.85);
       updateFlowBeads(flowBeadsOut, curveOut, anySupply, "#7dd3fc", engine!.animTime, 1.15);
 
       renderer.render(scene, camera);
@@ -1326,6 +1473,8 @@ interface ThreeBankAssemblyCanvasProps {
   gasColor: string;
   depletionAlarmMode?: DepletionAlarmMode;
   containerClassName?: string;
+  /** 실측 압력 미수신(가상데이터 OFF + PLC 미연결) → 수치·유체 흐름 없이 실측대기로 표시 */
+  dataUnavailable?: boolean;
 }
 
 export default function ThreeBankAssemblyCanvas({
@@ -1334,6 +1483,7 @@ export default function ThreeBankAssemblyCanvas({
   gasColor,
   depletionAlarmMode = "STANDALONE",
   containerClassName = "h-full w-full",
+  dataUnavailable = false,
 }: ThreeBankAssemblyCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const idRef = useRef<number>(instanceSeq++);
@@ -1341,26 +1491,36 @@ export default function ThreeBankAssemblyCanvas({
   const metaA = getGasPhysicsMeta(chA.gasCode, chA.pressureBar, chA.maxBar);
   const metaB = getGasPhysicsMeta(chB.gasCode, chB.pressureBar, chB.maxBar);
 
-  const pctA =
-    chA.status === "SENSOR_FAULT"
-      ? 100
-      : Math.max(0, Math.min(100, metaA.realMassPct));
-  const pctB =
-    chB.status === "SENSOR_FAULT"
-      ? 100
-      : Math.max(0, Math.min(100, metaB.realMassPct));
-
-  const isAOpen = chA.valveState === 0;
-  const isBOpen = chB.valveState === 0;
-
-  const isAEmpty =
-    !isAOpen && isChannelDepleted(chA, depletionAlarmMode);
-  const isBEmpty =
-    !isBOpen && isChannelDepleted(chB, depletionAlarmMode);
-
   // 소진경보(단독) 운영 상태: 정상운영 / 점검중 / 사용안함
   const opA = getCylinderOperationStatus(chA, depletionAlarmMode);
   const opB = getCylinderOperationStatus(chB, depletionAlarmMode);
+
+  // 실측값이 없는 상태(가상데이터 OFF + PLC 미연결 · 모의 PLC 차단)에서는 잔량·수치를 신뢰하지 않음
+  const aUnavailable = Boolean(dataUnavailable || chA.pressureUnavailable);
+  const bUnavailable = Boolean(dataUnavailable || chB.pressureUnavailable);
+
+  const pctA = aUnavailable
+    ? 0
+    : chA.status === "SENSOR_FAULT"
+      ? 100
+      : Math.max(0, Math.min(100, metaA.realMassPct));
+  const pctB = bUnavailable
+    ? 0
+    : chB.status === "SENSOR_FAULT"
+      ? 100
+      : Math.max(0, Math.min(100, metaB.realMassPct));
+
+  const rawAOpen = chA.valveState === 0;
+  const rawBOpen = chB.valveState === 0;
+
+  // 점검중·미사용·실측대기 실린더는 밸브가 열려 있어도 공급중으로 취급하지 않음
+  const isAOpen = rawAOpen && opA === "NORMAL" && !aUnavailable;
+  const isBOpen = rawBOpen && opB === "NORMAL" && !bUnavailable;
+
+  const isAEmpty =
+    !rawAOpen && !aUnavailable && isChannelDepleted(chA, depletionAlarmMode);
+  const isBEmpty =
+    !rawBOpen && !bUnavailable && isChannelDepleted(chB, depletionAlarmMode);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -1387,6 +1547,8 @@ export default function ThreeBankAssemblyCanvas({
       isBEmpty,
       opA,
       opB,
+      aUnavailable,
+      bUnavailable,
     });
 
     return () => {
@@ -1404,6 +1566,8 @@ export default function ThreeBankAssemblyCanvas({
     isBEmpty,
     opA,
     opB,
+    aUnavailable,
+    bUnavailable,
   ]);
 
   return (

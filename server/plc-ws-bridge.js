@@ -332,8 +332,11 @@ function applyMockBlockedState() {
   commLostAlerted = false;
 }
 
-/** 모의 PLC 수신 차단 중 화면에 내려줄 "실측대기" 채널 상태 생성 (압력값 없음) */
-function buildMockBlockedChannels(channelConfigs) {
+/** 모의 PLC 수신 차단 · 실물 PLC 통신 두절 시 화면에 내려줄 "실측대기" 채널 상태 생성 (압력값 없음) */
+function buildMockBlockedChannels(
+  channelConfigs,
+  remainingLabel = "가상데이터 OFF · 실측대기"
+) {
   const depletionAlarmMode = getSetting("depletion_alarm_mode", "STANDALONE");
   return (channelConfigs || []).map((cfg) => ({
     ...cfg,
@@ -346,7 +349,7 @@ function buildMockBlockedChannels(channelConfigs) {
     isUnwiredSensor: false,
     faultReason: null,
     dropRateBarPerSec: 0,
-    remainingText: "가상데이터 OFF · 실측대기",
+    remainingText: remainingLabel,
     remainingMinutesTotal: 0,
     // 화면에서 "0.0 bar" 대신 "--.-"로 표시하도록 알리는 플래그
     pressureUnavailable: true,
@@ -1088,6 +1091,11 @@ async function runPlcPollCycle() {
     // 3회(1.5초) 연속 폴링 실패 시 통신 두절(Fail-Safe) 판정 -> 가짜 정상 표시 차단
     if (consecutivePollFailures >= 3) {
       runtimeState.plcConnected = false;
+      // [가짜 정상 금지] 통신 두절 중에는 마지막 성공 수신값을 계속 유지하지 않고 비웁니다.
+      //  (남겨두면 화면에 120.0 bar·공급중이 그대로 표시되는 원인이 됩니다)
+      runtimeState.rawPressures = [];
+      runtimeState.rawValves = [];
+      runtimeState.emptyAlarms = Array(CHANNEL_COUNT).fill(false);
       if (!commLostAlerted) {
         commLostAlerted = true;
         const lostMsg = `🚨 [긴급 통신 두절] 현장 PLC(${PLC_IP}:${runtimeState.plcPort}) 응답 없음! 제어반 전원 및 차폐 랜선을 즉시 점검하세요.`;
@@ -1120,8 +1128,17 @@ setInterval(async () => {
   const bankConfigs = getSetting("bank_configs", []);
   const depletionAlarmMode = getSetting("depletion_alarm_mode", "STANDALONE");
 
-  const evaluatedChannels = mockBlocked
-    ? enrichChannelsWithPlcMeta(buildMockBlockedChannels(channelConfigs))
+  // [실측대기] 모의 PLC 차단이거나 실물 PLC 통신이 두절(3회 연속 실패)된 상태에서는
+  //  마지막 수신값을 재사용하지 않고 압력 없는 '실측대기' 채널을 내려보냅니다.
+  const measurementWaiting = mockBlocked || !runtimeState.plcConnected;
+
+  const evaluatedChannels = measurementWaiting
+    ? enrichChannelsWithPlcMeta(
+        buildMockBlockedChannels(
+          channelConfigs,
+          mockBlocked ? "가상데이터 OFF · 실측대기" : "PLC 통신 두절 · 실측대기"
+        )
+      )
     : enrichChannelsWithPlcMeta(
         evaluateChannels(
           runtimeState.rawPressures,

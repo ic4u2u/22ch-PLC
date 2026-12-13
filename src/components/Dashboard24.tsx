@@ -8,7 +8,7 @@
  *  - WebSocket(Port 4000) 실시간 0.5초 연동 및 REST API 이력/진단 조회
  */
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
   AlertItem,
   AuditLogItem,
@@ -213,6 +213,30 @@ export default function Dashboard24() {
   useEffect(() => {
     virtualDataRef.current = virtualDataEnabled;
   }, [virtualDataEnabled]);
+
+  // [표시용 채널] 가상데이터 OFF + PLC 미연결(실측대기)일 때 브릿지·클라이언트에 남아 있는
+  //  옛 압력값(120.0 bar · 80% · 공급중)을 화면에 그대로 그리지 않도록 표시용 데이터만 '실측대기'로 정규화합니다.
+  //  · 원본 channels state와 설정/제어 저장값은 그대로 유지해 점검중·미사용·임계값 설정에는 영향이 없습니다.
+  const dataLinkActive = Boolean(diagnostics.plcConnected || virtualDataEnabled);
+  const displayChannels = useMemo(
+    () =>
+      dataLinkActive
+        ? channels
+        : channels.map((c) => ({
+            ...c,
+            rawBar: 0,
+            pressureBar: 0,
+            valveState: 1,
+            status: "SHUTOFF" as ChannelData["status"],
+            faultReason: null,
+            remainingText:
+              c.remainingText && c.remainingText.includes("실측대기")
+                ? c.remainingText
+                : "가상데이터 OFF · 실측대기",
+            pressureUnavailable: true,
+          })),
+    [channels, dataLinkActive]
+  );
 
   // [설정 자기복구] 로컬(localStorage)에 저장된 사용자 설정이 서버 DB 값과 다를 때
   //  서버 DB(channel_configs)에도 1회 반영합니다. (브릿지 재시작·임시 세션 DB에서도 설정 유지)
@@ -907,8 +931,8 @@ export default function Dashboard24() {
     ]);
   };
 
-  const dangerCount = channels.filter((c) => c.status === "DANGER").length;
-  const faultCount = channels.filter((c) => c.status === "SENSOR_FAULT").length;
+  const dangerCount = displayChannels.filter((c) => c.status === "DANGER").length;
+  const faultCount = displayChannels.filter((c) => c.status === "SENSOR_FAULT").length;
   // 모의 PLC(127.0.0.1:8502) 연결 중인지 — 실제 현장 PLC(192.168.20.2)와 혼동하지 않도록 표기에 사용
   const isMockPlc = Boolean(diagnostics.isMockPlc) || diagnostics.plcIp === "127.0.0.1";
   // 모의 PLC이면서 가상데이터 OFF → 모의 PLC 수신이 차단된 '실측대기' 상태
@@ -1069,7 +1093,7 @@ export default function Dashboard24() {
       {isStandaloneWallboard ? (
         <main className="w-full p-2 sm:p-3">
           <WallboardView
-            channels={channels}
+            channels={displayChannels}
             unit={unit}
             onChangeUnit={setUnit}
             langMode={langMode}
@@ -1391,7 +1415,7 @@ export default function Dashboard24() {
             {/* 3. 선택된 메인 탭 렌더링 */}
             {activeTab === "GRID" && (
               <ChannelGridTab
-                channels={channels}
+                channels={displayChannels}
                 unit={unit}
                 langMode={langMode}
                 warnPressureEnabled={warnPressureEnabled}
@@ -1631,7 +1655,7 @@ export default function Dashboard24() {
 
             {activeTab === "WALLBOARD" && (
               <WallboardView
-                channels={channels}
+                channels={displayChannels}
                 unit={unit}
                 onChangeUnit={setUnit}
                 langMode={langMode}
