@@ -184,7 +184,7 @@ export default function HardwareGuideModal({
                   <div className="mt-3 flex items-center justify-between rounded-lg bg-slate-900 p-3 text-xs font-mono">
                     <div>
                       <div className="font-bold text-white">🖥️ 관제 PC (LAN 1)</div>
-                      <div className="text-emerald-300">IP: 192.168.0.100</div>
+                      <div className="text-emerald-300">IP: 192.168.20.100</div>
                       <div className="text-slate-400">서브넷: 255.255.255.0</div>
                       <div className="text-amber-300">게이트웨이: 비움 (공란)</div>
                     </div>
@@ -194,7 +194,7 @@ export default function HardwareGuideModal({
                     </div>
                     <div className="text-right">
                       <div className="font-bold text-white">⚡ LS XBL-EMTA</div>
-                      <div className="text-cyan-300">IP: 192.168.0.50</div>
+                      <div className="text-cyan-300">IP: 192.168.20.2</div>
                       <div className="text-slate-400">Modbus: 502 / XGT: 2004</div>
                     </div>
                   </div>
@@ -338,14 +338,14 @@ export default function HardwareGuideModal({
                       <td className="p-2.5">적색 (Red)</td>
                       <td className="p-2.5 font-bold text-emerald-400">⚫ 소등 (꺼짐 = 정상)</td>
                       <td className="p-2.5 font-bold text-rose-400">🔴 점멸 또는 점등</td>
-                      <td className="p-2.5 text-slate-300">IP 충돌 또는 모듈 이상. 점멸 시 IP(192.168.0.50) 중복 여부 및 XG5000 설정 점검</td>
+                      <td className="p-2.5 text-slate-300">IP 충돌 또는 모듈 이상. 점멸 시 IP(192.168.20.2) 중복 여부 및 XG5000 설정 점검</td>
                     </tr>
                     <tr>
                       <td className="p-2.5 font-mono font-bold text-amber-300">TX / RX</td>
                       <td className="p-2.5">녹색/황색</td>
                       <td className="p-2.5 font-bold text-emerald-400">⚡ 빠른 점멸 (0.5초 주기)</td>
                       <td className="p-2.5 text-rose-400">⚫ 계속 소등</td>
-                      <td className="p-2.5 text-slate-300">0.5초 실시간 패킷 송수신 중. 소등 시 PC LAN 1 IP(192.168.0.100) 및 방화벽 확인</td>
+                      <td className="p-2.5 text-slate-300">0.5초 실시간 패킷 송수신 중. 소등 시 PC LAN 1 IP(192.168.20.100) 및 방화벽 확인</td>
                     </tr>
                     <tr>
                       <td className="p-2.5 font-mono font-bold text-cyan-300">Link / Speed</td>

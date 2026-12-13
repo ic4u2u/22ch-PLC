@@ -251,14 +251,14 @@ export const INITIAL_BANKS: BankConfig[] = Array.from({ length: 11 }, (_, idx) =
 export const INITIAL_DIAGNOSTICS: DiagnosticsData = {
   serverTime: "2026-11-03T12:00:00.000Z",
   lanInterfaces: [
-    { interface: "LAN 1 (PLC 1:1 직결)", address: "192.168.0.100", netmask: "255.255.255.0" },
+    { interface: "LAN 1 (PLC 1:1 직결)", address: "192.168.20.100", netmask: "255.255.255.0" },
     { interface: "LAN 2 (사내 공유기망)", address: "192.168.1.55", netmask: "255.255.255.0" },
   ],
-  primaryLanIp: "192.168.0.100",
+  primaryLanIp: "192.168.20.100",
   plcConnected: false,
   plcRxActive: false,
   protocol: "XGT (XBC-DR30SU + XBL-EMTA)",
-  plcIp: "192.168.1.10",
+  plcIp: "192.168.20.2",
   plcPort: 2004,
   latencyMs: 0,
   lastPollAt: null,
