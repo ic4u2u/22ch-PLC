@@ -48,7 +48,7 @@ export function MobileAndFaModal({
   const [confirmRestore, setConfirmRestore] = useState(false);
 
   if (!mode) return null;
-  const lanIp = diagnostics.primaryLanIp || "192.168.0.100";
+  const lanIp = diagnostics.primaryLanIp || "192.168.20.100";
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
