@@ -206,8 +206,10 @@ export function ChannelDetailModal({
       setConfirmZero(false);
       setApplyToBank(true);
     }
+    // 채널이 같아도 부모의 임계값(최대·교체·예고)이 바뀌면(서버 동기화·재시작 후 복원 등)
+    //  팝업 내부 입력값이 이전 값으로 남지 않도록 의존성에 함께 넣습니다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [channel?.id]);
+  }, [channel?.id, channel?.maxBar, channel?.warnBar, channel?.dangerBar]);
 
   if (!channel) return null;
 

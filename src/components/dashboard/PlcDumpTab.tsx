@@ -368,7 +368,7 @@ export default function PlcDumpTab({
       .join("\n");
     const summary = [
       `[ACSC 22CH PLC 통신 덤프] ${latestPkt.timestamp}`,
-      `- 상태: ${dump?.plcConnected ? "연결됨" : bridgeAvailable ? "연결 끊김" : "데모 미리보기"} / ${dump?.protocol || "XGT"} (${dump?.plcIp || "192.168.0.50"}:${dump?.plcPort || 2004})`,
+      `- 상태: ${dump?.plcConnected ? "연결됨" : bridgeAvailable ? "연결 끊김" : "데모 미리보기"} / ${dump?.protocol || "XGT"} (${dump?.plcIp || "192.168.20.2"}:${dump?.plcPort || 2004})`,
       `- 작업: ${latestPkt.op}`,
       `- TX (${latestPkt.txBytes}B): ${latestPkt.txHex}`,
       `- RX (${latestPkt.rxBytes}B): ${latestPkt.rxHex || "(대기 중)"}`,
@@ -505,7 +505,7 @@ export default function PlcDumpTab({
         <div className="rounded-xl border border-slate-800 bg-slate-950 p-3">
           <div className="text-[11px] text-slate-400">프로토콜 / 대상 PLC</div>
           <div className="mt-1 font-mono text-sm font-bold text-cyan-300">
-            {dump ? `${dump.protocol} · ${dump.plcIp}:${dump.plcPort}` : "XGT · 192.168.0.50:2004"}
+            {dump ? `${dump.protocol} · ${dump.plcIp}:${dump.plcPort}` : "XGT · 192.168.20.2:2004"}
           </div>
         </div>
         <div className="rounded-xl border border-slate-800 bg-slate-950 p-3">

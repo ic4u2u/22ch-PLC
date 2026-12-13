@@ -68,6 +68,72 @@ type MainTab =
   | "PLC_DUMP"
   | "FIELD_GUIDE";
 
+// ────────────────────────────────────────────────────────────────────────────
+// 채널 "설정(Configuration)" 필드 화이트리스트
+//  · 사용자가 팝업에서 저장한 값(임계값·영점·운영상태 등)만 localStorage에 보관·병합합니다.
+//  · rawBar/pressureBar/status/remainingText 같은 "실시간 측정값"은 저장하지 않습니다.
+//    (가스통 리필처럼 측정값을 함께 보내는 명령이 과거 측정값을 되살리는 것을 방지)
+// ────────────────────────────────────────────────────────────────────────────
+const CHANNEL_SETTING_FIELDS = [
+  "maxBar",
+  "warnBar",
+  "dangerBar",
+  "calibrationOffset",
+  "operationStatus",
+  "gasName",
+  "gasEngName",
+  "depletionAlarmMode",
+  "isExternalCabinet",
+  "isUnwiredSensor",
+  "supplySwitchOn",
+] as const;
+
+function pickChannelSettings(
+  updates: Partial<ChannelData> | null | undefined
+): Partial<ChannelData> {
+  const out: Record<string, unknown> = {};
+  if (!updates || typeof updates !== "object") return out as Partial<ChannelData>;
+  CHANNEL_SETTING_FIELDS.forEach((key) => {
+    if (updates[key] !== undefined) out[key] = updates[key];
+  });
+  return out as Partial<ChannelData>;
+}
+
+/** localStorage에 누적 저장된 사용자 설정(채널별) 읽기 — 설정 필드만 남깁니다. */
+function readChannelOverrides(): Record<string, Partial<ChannelData>> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem("acsc_channel_overrides");
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return {};
+    const cleaned: Record<string, Partial<ChannelData>> = {};
+    Object.entries(parsed as Record<string, Partial<ChannelData>>).forEach(([id, value]) => {
+      const picked = pickChannelSettings(value);
+      if (Object.keys(picked).length > 0) cleaned[id] = picked;
+    });
+    return cleaned;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * 서버(INIT_STATE / REALTIME_TICK)에서 내려온 채널에 사용자가 저장한 로컬 설정을 덮어 병합합니다.
+ *  → SW 종료·부팅·브릿지 서버 재시작 후 서버 설정이 기본값(150/35/7)으로 내려와도
+ *    화면의 최대·교체·예고압력과 점검중/미사용 운영상태가 초기화되지 않습니다.
+ *  (단, 브릿지 서버 DB에 실제로 저장되어 내려오는 값이 있으면 로컬 저장값이 우선합니다.
+ *   로컬에 아무 설정도 없는 채널은 서버 값을 그대로 사용합니다.)
+ */
+function mergeChannelOverrides(list: ChannelData[]): ChannelData[] {
+  const overrides = readChannelOverrides();
+  if (!Object.keys(overrides).length) return list;
+  return list.map((ch) => {
+    const ov = overrides[String(ch.id)];
+    return ov ? { ...ch, ...ov } : ch;
+  });
+}
+
 export default function Dashboard24() {
   const [activeTab, setActiveTab] = useState<MainTab>("WALLBOARD");
   const [isStandaloneWallboard, setIsStandaloneWallboard] = useState(false);
@@ -142,6 +208,45 @@ export default function Dashboard24() {
 
   const wsRef = useRef<WebSocket | null>(null);
 
+  // [설정 자기복구] 로컬(localStorage)에 저장된 사용자 설정이 서버 DB 값과 다를 때
+  //  서버 DB(channel_configs)에도 1회 반영합니다. (브릿지 재시작·임시 세션 DB에서도 설정 유지)
+  const pushedOverridesRef = useRef<Record<string, string>>({});
+  const pushLocalOverridesToServer = useCallback(
+    (serverList: ChannelData[]) => {
+      const ws = wsRef.current;
+      if (!ws || ws.readyState !== 1) return;
+      const overrides = readChannelOverrides();
+      if (!Object.keys(overrides).length) return;
+      serverList.forEach((srv) => {
+        const ov = overrides[String(srv.id)];
+        if (!ov) return;
+        const diff: Record<string, unknown> = {};
+        (Object.keys(ov) as (keyof ChannelData)[]).forEach((key) => {
+          if (ov[key] !== srv[key]) diff[key as string] = ov[key];
+        });
+        if (Object.keys(diff).length === 0) return;
+        const fingerprint = JSON.stringify(diff);
+        if (pushedOverridesRef.current[String(srv.id)] === fingerprint) return;
+        pushedOverridesRef.current[String(srv.id)] = fingerprint;
+        try {
+          ws.send(
+            JSON.stringify({
+              type: "UPDATE_CHANNEL_CONFIG",
+              payload: {
+                id: srv.id,
+                updates: diff,
+                detail: "로컬 저장 설정 자동 복구(서버 DB 동기화)",
+                actionType: "SETTINGS_RESTORE",
+                actor: "ADMIN",
+              },
+            })
+          );
+        } catch {}
+      });
+    },
+    []
+  );
+
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(null), 4000);
@@ -206,16 +311,7 @@ export default function Dashboard24() {
       try {
         window.localStorage.setItem("acsc_virtual_data_enabled", "false");
       } catch {}
-      let savedOverrides: Record<string, Partial<ChannelData>> = {};
-      try {
-        const rawOverrides = window.localStorage.getItem("acsc_channel_overrides");
-        if (rawOverrides) {
-          const parsed = JSON.parse(rawOverrides);
-          if (parsed && typeof parsed === "object") {
-            savedOverrides = parsed;
-          }
-        }
-      } catch {}
+      const savedOverrides = readChannelOverrides();
       setVirtualDataEnabled(false);
       setChannels((prev) =>
         prev.map((c) => ({
@@ -373,7 +469,11 @@ export default function Dashboard24() {
               const p = msg.payload;
               if (p.diagnostics) setDiagnostics(p.diagnostics);
               if (p.towerLamp) setTowerLamp(p.towerLamp);
-              if (p.channels?.length) setChannels(p.channels);
+              if (p.channels?.length) {
+                setChannels(mergeChannelOverrides(p.channels as ChannelData[]));
+                // 로컬에 저장된 사용자 설정이 서버 DB 값과 다르면 1회 서버 DB에도 반영(자기 복구)
+                pushLocalOverridesToServer(p.channels as ChannelData[]);
+              }
               if (p.banks?.length) setBanks(p.banks);
               if (p.recentAlerts) setAlerts(p.recentAlerts);
               if (p.settings?.floorplan_bg?.dataUrl !== undefined) {
@@ -420,10 +520,12 @@ export default function Dashboard24() {
               if (lamp) setTowerLamp(lamp);
               if (bks?.length) setBanks(bks);
               if (chs?.length) {
-                const normalizedChs = chs.map((c: ChannelData) =>
-                  !warnEnabledRef.current && c.status === "WARN"
-                    ? { ...c, status: "NORMAL" as const }
-                    : c
+                const normalizedChs = mergeChannelOverrides(
+                  chs.map((c: ChannelData) =>
+                    !warnEnabledRef.current && c.status === "WARN"
+                      ? { ...c, status: "NORMAL" as const }
+                      : c
+                  )
                 );
                 setChannels(normalizedChs);
                 // 교체압력 도달 30분 전 사전 알림 (Smart AI 감압 속도 기반)
@@ -525,7 +627,7 @@ export default function Dashboard24() {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (ws) ws.close();
     };
-  }, [fetchAllLogs, showToast]);
+  }, [fetchAllLogs, showToast, pushLocalOverridesToServer]);
 
   // Vercel 클라우드 배포 시(로컬 브릿지 서버 미연결 시) 실제 현장과 동일한 A ⇄ B 오토체인지(자동절체) 컨트롤러 시뮬레이터 구동
   useEffect(() => {
@@ -1676,12 +1778,13 @@ export default function Dashboard24() {
         onClose={() => setSelectedChannelId(null)}
         onUpdateChannel={(id, updates, detail, actionType, applyToBank) => {
           const persistChannelOverrides = (ids: number[]) => {
+            // 실시간 측정값(rawBar/status 등)은 저장하지 않고 설정 필드만 누적 저장합니다.
+            const settingUpdates = pickChannelSettings(updates);
+            if (Object.keys(settingUpdates).length === 0) return;
             try {
-              const raw = window.localStorage.getItem("acsc_channel_overrides");
-              const map: Record<string, Partial<ChannelData>> =
-                raw ? JSON.parse(raw) || {} : {};
+              const map = readChannelOverrides();
               ids.forEach((chId) => {
-                map[String(chId)] = { ...(map[String(chId)] || {}), ...updates };
+                map[String(chId)] = { ...(map[String(chId)] || {}), ...settingUpdates };
               });
               window.localStorage.setItem("acsc_channel_overrides", JSON.stringify(map));
             } catch {}
