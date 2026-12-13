@@ -302,7 +302,9 @@ export default function SimpleMonitorView({
     const mockBlockedHere = Boolean(chA.pressureUnavailable || chB.pressureUnavailable);
     const statusBadge = mockBlockedHere
       ? {
-          label: "🚫 가상데이터 OFF · 모의 PLC 차단",
+          label: diagnostics.isMockPlc
+            ? "🚫 가상데이터 OFF · 모의 PLC 차단"
+            : "🚫 가상데이터 OFF · 실측대기",
           cls: "border-amber-400/70 bg-gradient-to-b from-amber-500/25 to-slate-900/85 text-amber-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]",
         }
       : !diagnostics.plcConnected
