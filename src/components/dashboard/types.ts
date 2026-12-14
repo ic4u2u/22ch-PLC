@@ -34,7 +34,7 @@ export function getOperationStatusOptionLabel(status: CylinderOperationStatus): 
 const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-07";
 
 export const APP_UPDATE_STAMP =
-  `v2.17 · 업데이트: ${BUILD_DATE_STAMP} (3D 자동 복구: 일시적 빈 화면·GPU 컨텍스트 손실 시 2D로 떨어지지 않고 3D 복귀 · 깜박임 방지 / 공급차단 표기 정리 및 단독모드 오표시 수정)`;
+  `v2.18 · 업데이트: ${BUILD_DATE_STAMP} (소진경보 단독 모드: 22뱅크 압력값만 참조 — PLC 소진경보·밸브 open/close 무시, A/B 상태를 정상/주의/교체필요/점검중/미사용으로 표시 · 단독 모드 공급중/대기중·공급차단 표시 제거)`;
 
 export type FacilityZone = "CABINET" | "AUTO_CHANGE";
 
@@ -137,6 +137,119 @@ export function isChannelDepleted(
     return false;
   }
   return ch.pressureBar <= (ch.dangerBar || 7);
+}
+
+/**
+ * 화면 상태 표시용 실린더 톤(색·표시 계열)
+ *  - SUPPLY      : PLC연동 모드, 밸브 OPEN(공급중)
+ *  - STANDBY     : PLC연동 모드, 밸브 CLOSE(예비대기)
+ *  - NORMAL      : 단독 모드, 압력 정상
+ *  - WARN        : 예고(주의)압력 이하 — 압력 기준
+ *  - REPLACE     : 소진(교체필요) — 단독은 압력 임계 이하, PLC연동은 PLC 소진경보 비트
+ *  - MAINTENANCE : 사용자가 지정한 '점검중'
+ *  - UNUSED      : 사용자가 지정한 '사용안함(미사용)'
+ *  - WAITING     : 실측 압력 미수신(가상데이터 OFF · 모의 PLC 차단 · PLC 미연결)
+ *  - FAULT       : 압력센서 이상
+ */
+export type CylinderDisplayTone =
+  | "SUPPLY"
+  | "STANDBY"
+  | "NORMAL"
+  | "WARN"
+  | "REPLACE"
+  | "MAINTENANCE"
+  | "UNUSED"
+  | "WAITING"
+  | "FAULT";
+
+export interface CylinderDisplayState {
+  /** 화면에 그대로 쓰는 상태 문구 */
+  label: string;
+  tone: CylinderDisplayTone;
+  /** 밸브 OPEN(공급중) — 단독(소진경보 단독) 모드에서는 밸브 정보를 쓰지 않으므로 항상 false */
+  isOpen: boolean;
+  /** 소진(교체필요) 판정 */
+  depleted: boolean;
+  /** 정상운영 대상인가(점검중·사용안함 아님) */
+  inService: boolean;
+  /** 실측 압력 미수신 */
+  unavailable: boolean;
+}
+
+/**
+ * 모드별 실린더 화면 표시 상태 계산 (간편 모니터링 · 3D 뷰 · 전광판 카드 공통)
+ *
+ *  · 단독(STANDALONE) 모드 — 현장 요구(박정호 님, 와이지원 인천2공장):
+ *      "단독이면 22뱅크 압력 값만 참조하고 소진 정보, 밸브 open/close 무시 바람"
+ *      → PLC 소진경보 비트(pclEmptyAlarm)와 밸브 상태(valveState)를 쓰지 않고,
+ *        22개 뱅크의 압력값(교체압력 임계 7bar/아세틸렌 5bar, 예고압력)과
+ *        사용자가 지정한 운영상태(정상운영/점검중/사용안함)만으로 표시합니다.
+ *        따라서 단독 모드에서는 '공급중/대기중/공급차단' 개념이 없습니다.
+ *  · PLC연동(PLC_LINKED) 모드 — 기존 동작 그대로(밸브 OPEN/CLOSE + PLC 소진경보 비트).
+ */
+export function getCylinderDisplayState(
+  ch: Pick<
+    ChannelData,
+    | "valveState"
+    | "status"
+    | "pressureBar"
+    | "dangerBar"
+    | "warnBar"
+    | "plcEmptyAlarm"
+    | "operationStatus"
+    | "pressureUnavailable"
+  >,
+  mode: DepletionAlarmMode = "STANDALONE",
+  options: { unavailable?: boolean } = {}
+): CylinderDisplayState {
+  const unavailable = Boolean(options.unavailable || ch.pressureUnavailable);
+  const op = getCylinderOperationStatus(ch, mode);
+  const inService = op === "NORMAL";
+  // 점검중·사용안함·실측대기 실린더는 소진 판정 대상에서 제외
+  const depleted = inService && !unavailable && isChannelDepleted(ch, mode);
+  const base = { depleted, inService, unavailable };
+
+  // 1) 사용자가 지정한 운영상태가 최우선 (실측 미수신 중에도 유지)
+  if (op === "UNUSED") {
+    return { ...base, depleted: false, label: "미사용", tone: "UNUSED", isOpen: false };
+  }
+  if (op === "MAINTENANCE") {
+    return { ...base, depleted: false, label: "점검중", tone: "MAINTENANCE", isOpen: false };
+  }
+  // 2) 실측 압력 미수신 → 실측대기
+  if (unavailable) {
+    return { ...base, label: "실측대기", tone: "WAITING", isOpen: false };
+  }
+  // 3) 압력센서 이상
+  if (ch.status === "SENSOR_FAULT") {
+    return { ...base, label: "점검", tone: "FAULT", isOpen: false };
+  }
+
+  if (mode === "STANDALONE") {
+    // ── 단독 모드: 압력값 + 운영상태만 참조 (밸브·PLC 소진경보 무시) ──
+    if (depleted) {
+      return { ...base, label: "교체필요", tone: "REPLACE", isOpen: false };
+    }
+    if (ch.status === "WARN") {
+      return { ...base, label: "주의", tone: "WARN", isOpen: false };
+    }
+    return { ...base, label: "정상", tone: "NORMAL", isOpen: false };
+  }
+
+  // ── PLC연동 모드: 기존 동작 유지 (밸브 상태 + PLC 소진경보 비트) ──
+  const isOpen = ch.valveState === 0;
+  if (isOpen) {
+    return {
+      ...base,
+      label: "공급중",
+      tone: depleted || ch.status === "DANGER" ? "REPLACE" : ch.status === "WARN" ? "WARN" : "SUPPLY",
+      isOpen: true,
+    };
+  }
+  if (depleted) {
+    return { ...base, label: "교체필요", tone: "REPLACE", isOpen: false };
+  }
+  return { ...base, label: "대기중", tone: "STANDBY", isOpen: false };
 }
 
 export interface BankConfig {

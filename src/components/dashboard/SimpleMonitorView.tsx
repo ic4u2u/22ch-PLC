@@ -17,12 +17,12 @@ import {
   PressureUnit,
   formatChannelPressure,
   formatPressureByUnit,
+  getCylinderDisplayState,
   getCylinderOperationStatus,
   getDisplayGasName,
   getGasPhysicsMeta,
   getOperationStatusLabel,
   getUnitLabel,
-  isChannelDepleted,
 } from "./types";
 import { BankPairItem } from "./GasFilterBar";
 import ThreeBankAssemblyCanvas from "./ThreeBankAssemblyCanvas";
@@ -59,6 +59,13 @@ function YgOneLogo() {
   );
 }
 
+/**
+ * A/B 실린더 케익 잔량·상태 표시 스타일
+ *  · 표시 문구와 상태 톤은 getCylinderDisplayState()가 모드별로 결정합니다.
+ *    - 단독(소진경보 단독): 압력값·운영상태만 → 정상 / 주의 / 교체필요 / 점검중 / 미사용 / 실측대기
+ *      (밸브 OPEN/CLOSE 및 PLC 소진경보 비트는 표시에 쓰지 않습니다 → '공급중/대기중' 없음)
+ *    - PLC연동: 기존 동작 그대로 → 공급중 / 대기중 / 교체필요 / 점검중 / 미사용 / 실측대기
+ */
 function getCylinderFillStyle(
   ch: ChannelData,
   gasColor: string,
@@ -66,99 +73,99 @@ function getCylinderFillStyle(
   forceUnavailable = false
 ) {
   const phys = getGasPhysicsMeta(ch.gasCode, ch.pressureBar, ch.maxBar);
-  const isOpen = ch.valveState === 0;
-  const isDepleted = isChannelDepleted(ch, depletionAlarmMode);
-  const isUnusedNormalInPlcMode =
-    depletionAlarmMode === "PLC_LINKED" &&
-    !ch.plcEmptyAlarm &&
-    ch.pressureBar <= (ch.dangerBar || 7);
+  const display = getCylinderDisplayState(ch, depletionAlarmMode, {
+    unavailable: forceUnavailable,
+  });
+  const pct = display.unavailable ? 0 : phys.realMassPct;
 
-  const pressureUnavailable = Boolean(forceUnavailable || ch.pressureUnavailable);
-  const pct = pressureUnavailable ? 0 : phys.realMassPct;
-
-  // 소진경보(단독) 모드의 사용자 지정 운영 상태는 실측 미수신 중에도 우선 표시
-  const opStatus = getCylinderOperationStatus(ch, depletionAlarmMode);
-  if (opStatus === "UNUSED") {
-    return {
-      pct,
-      top: "#64748b",
-      mid: "#334155",
-      bottom: "#0f172a",
-      stroke: "#64748b",
-      label: "미사용",
-    };
+  switch (display.tone) {
+    case "UNUSED":
+      return {
+        pct,
+        top: "#64748b",
+        mid: "#334155",
+        bottom: "#0f172a",
+        stroke: "#64748b",
+        label: display.label,
+      };
+    case "MAINTENANCE":
+      return {
+        pct,
+        top: "#c084fc",
+        mid: "#9333ea",
+        bottom: "#4c1d95",
+        stroke: "#c084fc",
+        label: display.label,
+      };
+    case "WAITING":
+      // 압력값이 없는 상태(모의 PLC 수신 차단 · 가상데이터 OFF · PLC 미연결) → 중립 회색 '실측대기'
+      return {
+        pct: 0,
+        top: "#475569",
+        mid: "#334155",
+        bottom: "#1e293b",
+        stroke: "#64748b",
+        label: display.label,
+      };
+    case "FAULT":
+      return {
+        pct,
+        top: "#e879f9",
+        mid: "#a855f7",
+        bottom: "#581c87",
+        stroke: "#c084fc",
+        label: display.label,
+      };
+    case "REPLACE":
+      // PLC연동에서 밸브가 열린 채 소진된 경우는 기존처럼 '공급중'(붉은색),
+      // 닫힌 예비통이 소진된 경우는 '교체필요'(어두운 붉은색)로 표시합니다.
+      return display.isOpen
+        ? {
+            pct,
+            top: "#fda4af",
+            mid: "#f43f5e",
+            bottom: "#9f1239",
+            stroke: "#fb7185",
+            label: display.label,
+          }
+        : {
+            pct,
+            top: "#fb7185",
+            mid: "#e11d48",
+            bottom: "#881337",
+            stroke: "#f43f5e",
+            label: display.label,
+          };
+    case "WARN":
+      return {
+        pct,
+        top: "#fde68a",
+        mid: "#f59e0b",
+        bottom: "#92400e",
+        stroke: "#fbbf24",
+        label: display.label,
+      };
+    case "STANDBY":
+      return {
+        pct,
+        top: "#94a3b8",
+        mid: "#475569",
+        bottom: "#1e293b",
+        stroke: "#64748b",
+        label: display.label,
+      };
+    case "SUPPLY":
+    case "NORMAL":
+    default:
+      return {
+        pct,
+        top: gasColor,
+        mid: `${gasColor}dd`,
+        bottom: `${gasColor}66`,
+        stroke: gasColor,
+        label: display.label,
+      };
   }
-  if (opStatus === "MAINTENANCE") {
-    return {
-      pct,
-      top: "#c084fc",
-      mid: "#9333ea",
-      bottom: "#4c1d95",
-      stroke: "#c084fc",
-      label: "점검중",
-    };
-  }
-
-  // 압력값이 없는 상태(모의 PLC 수신 차단 · 가상데이터 OFF · PLC 미연결) → 중립 회색 '실측대기'
-  if (pressureUnavailable) {
-    return {
-      pct: 0,
-      top: "#475569",
-      mid: "#334155",
-      bottom: "#1e293b",
-      stroke: "#64748b",
-      label: "실측대기",
-    };
-  }
-
-  if (ch.status === "SENSOR_FAULT") {
-    return {
-      pct,
-      top: "#e879f9",
-      mid: "#a855f7",
-      bottom: "#581c87",
-      stroke: "#c084fc",
-      label: "점검",
-    };
-  }
-  if (!isOpen) {
-    return {
-      pct,
-      top: isDepleted ? "#fb7185" : "#94a3b8",
-      mid: isDepleted ? "#e11d48" : "#475569",
-      bottom: isDepleted ? "#881337" : "#1e293b",
-      stroke: isDepleted ? "#f43f5e" : "#64748b",
-      label: isDepleted ? "교체필요" : "대기중",
-    };
-  }
-  if (ch.status === "DANGER" || isDepleted) {
-    return {
-      pct,
-      top: "#fda4af",
-      mid: "#f43f5e",
-      bottom: "#9f1239",
-      stroke: "#fb7185",
-      label: "공급중",
-    };
-  }
-  if (ch.status === "WARN" && !isUnusedNormalInPlcMode) {
-    return {
-      pct,
-      top: "#fde68a",
-      mid: "#f59e0b",
-      bottom: "#92400e",
-      stroke: "#fbbf24",
-      label: "공급중",
-    };
-  }
-  return {
-    pct,
-    top: gasColor,
-    mid: `${gasColor}dd`,
-    bottom: `${gasColor}66`,
-    stroke: gasColor,
-    label: "공급중",
-  };
 }
 
 export default function SimpleMonitorView({
@@ -205,6 +212,9 @@ export default function SimpleMonitorView({
   const cabinetPairs = allPairs.filter((p) => p.bankNum <= 5);
   const autoPairs = allPairs.filter((p) => p.bankNum >= 6);
 
+  // 전체 가동 현황 집계
+  //  · PLC연동: 밸브 상태 기준(공급/대기) — 기존 유지
+  //  · 단독: 밸브를 쓰지 않으므로 압력 기준(정상/교체필요)으로 집계합니다.
   const supplyCount = isWaitingMeasure
     ? 0
     : channels.filter(
@@ -221,36 +231,67 @@ export default function SimpleMonitorView({
           !c.pressureUnavailable &&
           getCylinderOperationStatus(c, depletionAlarmMode) === "NORMAL"
       ).length;
+  const displayStates = isWaitingMeasure
+    ? []
+    : channels.map((c) => getCylinderDisplayState(c, depletionAlarmMode));
+  const soloNormalCount = displayStates.filter(
+    (st) => st.inService && !st.unavailable && (st.tone === "NORMAL" || st.tone === "WARN")
+  ).length;
+  const soloReplaceCount = displayStates.filter(
+    (st) => st.inService && !st.unavailable && st.tone === "REPLACE"
+  ).length;
   const attentionChannels = isWaitingMeasure
     ? []
-    : channels.filter(
-        (c) =>
-          !c.pressureUnavailable &&
-          getCylinderOperationStatus(c, depletionAlarmMode) === "NORMAL" &&
-          (c.status === "DANGER" ||
-            c.status === "SENSOR_FAULT" ||
-            (c.valveState === 1 && isChannelDepleted(c, depletionAlarmMode)))
-      );
+    : channels.filter((c) => {
+        const st = getCylinderDisplayState(c, depletionAlarmMode);
+        if (st.unavailable || !st.inService) return false;
+        // 교체필요·센서점검은 두 모드 공통, 주의(예고압력)는 압력만 보는 단독 모드에서 포함
+        if (st.tone === "REPLACE" || st.tone === "FAULT") return true;
+        if (depletionAlarmMode === "STANDALONE") return st.tone === "WARN";
+        return c.status === "DANGER"; // PLC연동: 기존 기준 유지
+      });
 
   const renderGasCard = (pair: BankPairItem) => {
     const { chA, chB } = pair;
     const gasColor = chA.color || "#0ea5e9";
     const aUnavailable = isWaitingMeasure || Boolean(chA.pressureUnavailable);
     const bUnavailable = isWaitingMeasure || Boolean(chB.pressureUnavailable);
-    const aInService = getCylinderOperationStatus(chA, depletionAlarmMode) === "NORMAL";
-    const bInService = getCylinderOperationStatus(chB, depletionAlarmMode) === "NORMAL";
+    const displayA = getCylinderDisplayState(chA, depletionAlarmMode, {
+      unavailable: aUnavailable,
+    });
+    const displayB = getCylinderDisplayState(chB, depletionAlarmMode, {
+      unavailable: bUnavailable,
+    });
+    const aInService = displayA.inService;
+    const bInService = displayB.inService;
     // 점검중·미사용·실측대기 실린더는 밸브가 열려 있어도 공급중으로 표시하지 않습니다.
-    const isAOpen = chA.valveState === 0 && aInService && !aUnavailable;
-    const isBOpen = chB.valveState === 0 && bInService && !bUnavailable;
-    // 공급압력 표시 채널: 실제 공급중인 실린더 우선 (점검중·미사용·실측대기 실린더는 후순위)
+    //  · 단독 모드에서는 getCylinderDisplayState()가 항상 false를 돌려줍니다(밸브 정보 무시).
+    const isAOpen = displayA.isOpen;
+    const isBOpen = displayB.isOpen;
+    const aUsable = aInService && !aUnavailable;
+    const bUsable = bInService && !bUnavailable;
+    // 공급압력 표시 채널
+    //  · PLC연동: 실제 공급중(밸브 OPEN)인 실린더 우선, 없으면 정상운영 실린더
+    //  · 단독: 밸브 정보를 쓰지 않으므로 '사용 가능(점검중·미사용·실측대기 아님)'한
+    //    A/B 중 압력이 더 높은 쪽을 표시하고, 둘 다 사용 불가하면 A를 표시합니다.
     const activeCh =
-      isAOpen && !aUnavailable
+      depletionAlarmMode === "STANDALONE"
+        ? aUsable && bUsable
+          ? chB.pressureBar > chA.pressureBar
+            ? chB
+            : chA
+          : aUsable
+          ? chA
+          : bUsable
+          ? chB
+          : chA
+        : isAOpen && !aUnavailable
         ? chA
         : isBOpen && !bUnavailable
         ? chB
-        : aInService && !aUnavailable
+        : aUsable
         ? chA
-        : bInService && !bUnavailable
+        : bUsable
         ? chB
         : chA;
     const activeUnavailable =
@@ -260,37 +301,33 @@ export default function SimpleMonitorView({
     const bStyle = getCylinderFillStyle(chB, gasColor, depletionAlarmMode, bUnavailable);
 
     // 점검중·사용안함 실린더는 교체필요(소진) 알람 대상에서 제외
-    const aOutOfService =
-      getCylinderOperationStatus(chA, depletionAlarmMode) !== "NORMAL";
-    const bOutOfService =
-      getCylinderOperationStatus(chB, depletionAlarmMode) !== "NORMAL";
+    const aOutOfService = !aInService;
+    const bOutOfService = !bInService;
     const aOpLabel = aOutOfService ? aStyle.label : "";
     const bOpLabel = bOutOfService ? bStyle.label : "";
 
     const isAAlert =
       !aOutOfService &&
       !aUnavailable &&
-      (chA.status === "DANGER" ||
-        chA.status === "WARN" ||
-        chA.status === "SENSOR_FAULT" ||
-        aStyle.label === "교체필요");
+      (displayA.tone === "REPLACE" ||
+        displayA.tone === "FAULT" ||
+        displayA.tone === "WARN");
     const isBAlert =
       !bOutOfService &&
       !bUnavailable &&
-      (chB.status === "DANGER" ||
-        chB.status === "WARN" ||
-        chB.status === "SENSOR_FAULT" ||
-        bStyle.label === "교체필요");
+      (displayB.tone === "REPLACE" ||
+        displayB.tone === "FAULT" ||
+        displayB.tone === "WARN");
 
+    // 단독 모드에서는 밸브가 열려 있어도 압력 기준 '교체필요'로 표시하므로 위험(DANGER) 표기를 쓰지 않습니다.
     const hasDanger =
-      (!aUnavailable && !aOutOfService && chA.status === "DANGER") ||
-      (!bUnavailable && !bOutOfService && chB.status === "DANGER");
-    const hasFault =
-      (!aUnavailable && !aOutOfService && chA.status === "SENSOR_FAULT") ||
-      (!bUnavailable && !bOutOfService && chB.status === "SENSOR_FAULT");
+      depletionAlarmMode === "PLC_LINKED" &&
+      ((!aUnavailable && !aOutOfService && chA.status === "DANGER") ||
+        (!bUnavailable && !bOutOfService && chB.status === "DANGER"));
+    const hasFault = displayA.tone === "FAULT" || displayB.tone === "FAULT";
     const hasReplace =
-      (!aUnavailable && aStyle.label === "교체필요") ||
-      (!bUnavailable && bStyle.label === "교체필요");
+      (displayA.tone === "REPLACE" && !displayA.isOpen) ||
+      (displayB.tone === "REPLACE" && !displayB.isOpen);
     const hasWarn =
       warnPressureEnabled &&
       ((!aUnavailable && !aOutOfService && chA.status === "WARN") ||
@@ -401,6 +438,10 @@ export default function SimpleMonitorView({
         ? "bg-gradient-to-b from-emerald-400 to-emerald-600 text-slate-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.5),0_3px_10px_rgba(16,185,129,0.5)]"
         : label === "교체필요"
         ? "border border-rose-400/70 bg-gradient-to-b from-rose-600 to-rose-950 text-white"
+        : label === "주의"
+        ? "border border-amber-400/80 bg-gradient-to-b from-amber-500/35 to-slate-950 text-amber-100"
+        : label === "정상"
+        ? "border border-emerald-400/70 bg-gradient-to-b from-emerald-600/35 to-slate-950 text-emerald-200"
         : "border border-slate-600/80 bg-gradient-to-b from-slate-800 to-slate-950 text-slate-200";
 
     return (
@@ -648,8 +689,11 @@ export default function SimpleMonitorView({
               {allPairs.length}종 가스{" "}
               {isWaitingMeasure ? (
                 <span className="text-amber-300">· 실측대기</span>
-              ) : (
+              ) : depletionAlarmMode === "PLC_LINKED" ? (
                 `(공급 ${supplyCount} · 대기 ${standbyCount})`
+              ) : (
+                // 단독 모드: 밸브(공급/대기) 대신 압력 기준으로 집계
+                `(정상 ${soloNormalCount} · 교체필요 ${soloReplaceCount})`
               )}
             </div>
           </div>

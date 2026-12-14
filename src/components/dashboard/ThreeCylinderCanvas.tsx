@@ -14,8 +14,8 @@ import {
   BubbleSpeedMode,
   ChannelData,
   DepletionAlarmMode,
+  getCylinderDisplayState,
   getGasPhysicsMeta,
-  isChannelDepleted,
 } from "./types";
 import { GuardDirective, WebGLViewGuard, isCanvasBlank } from "./webglGuard";
 
@@ -786,16 +786,18 @@ export default function ThreeCylinderCanvas({
     const eng = getOrCreateSharedEngine();
     if (!canvas) return;
 
+    const display = getCylinderDisplayState(ch, depletionAlarmMode);
     const inst: CylinderInstance = {
       id: ch.id,
       canvas,
       pct,
       gasColor,
-      isOpen: ch.valveState === 0,
+      // 단독 모드에서는 밸브 정보를 쓰지 않으므로 공급 모션(휠 회전·기포)도 표시하지 않습니다.
+      isOpen: display.isOpen,
       isDanger: ch.status === "DANGER",
       isFault: ch.status === "SENSOR_FAULT",
       isWarn: ch.status === "WARN",
-      isEmptyStandby: ch.valveState === 1 && isChannelDepleted(ch, depletionAlarmMode),
+      isEmptyStandby: display.tone === "REPLACE",
     };
 
     if (!eng) {

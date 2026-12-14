@@ -13,11 +13,12 @@ import React, { useEffect, useRef } from "react";
 import * as THREE from "three";
 import {
   ChannelData,
+  CylinderDisplayTone,
   CylinderOperationStatus,
   DepletionAlarmMode,
+  getCylinderDisplayState,
   getCylinderOperationStatus,
   getGasPhysicsMeta,
-  isChannelDepleted,
 } from "./types";
 import { GuardDirective, WebGLViewGuard, isCanvasBlank } from "./webglGuard";
 
@@ -42,6 +43,11 @@ interface BankAssemblyInstance {
   // 실측 압력 미수신(가상데이터 OFF + PLC 미연결 · 모의 PLC 차단) → 수치·유체 애니메이션 표시 안 함
   aUnavailable: boolean;
   bUnavailable: boolean;
+  // 화면 표시 상태 톤(getCylinderDisplayState) — 단독 모드는 압력 기반, PLC연동은 밸브·소진비트 기반
+  aTone: CylinderDisplayTone;
+  bTone: CylinderDisplayTone;
+  // 단독(소진경보 단독) 모드: 밸브·PLC 소진비트를 쓰지 않고 압력만으로 색·게이지를 결정
+  standalone: boolean;
 }
 
 interface CylinderRig {
@@ -746,24 +752,53 @@ function getOrCreateSharedEngine(): SharedAssemblyEngine | null {
   return engine;
 }
 
-function resolveColor(
-  isDanger: boolean,
-  isFault: boolean,
-  isWarn: boolean,
-  isEmpty: boolean,
-  gasColor: string,
-  opStatus: CylinderOperationStatus = "NORMAL",
-  unavailable = false
-) {
-  // 소진경보(단독) 운영 상태: 사용안함은 무채색, 점검중은 보라색으로 표시
-  if (opStatus === "UNUSED") return new THREE.Color("#475569");
-  if (opStatus === "MAINTENANCE") return new THREE.Color("#a855f7");
-  // 실측 미수신(실측대기)은 가스 고유색·경보색 대신 중립 회색
-  if (unavailable) return new THREE.Color("#475569");
-  if (isDanger || isEmpty) return new THREE.Color("#f43f5e");
-  if (isFault) return new THREE.Color("#a855f7");
-  if (isWarn) return new THREE.Color("#f59e0b");
-  return new THREE.Color(gasColor || "#38bdf8");
+/**
+ * 실린더 상태 톤 → 3D 본채·기포 색
+ *  · 단독(소진경보 단독): 정상=가스 기본색 / 주의=황색 / 교체필요=경고색 / 점검=보라 / 미사용·실측대기=회색
+ *  · PLC연동: 공급중(정상)=가스색 / 공급중(주의)=황색 / 공급중(소진)=경고색 / 대기중=회색 …
+ */
+function toneColor(tone: CylinderDisplayTone, gasColor: string): string {
+  switch (tone) {
+    case "UNUSED":
+    case "WAITING":
+      return "#475569";
+    case "MAINTENANCE":
+    case "FAULT":
+      return "#a855f7";
+    case "REPLACE":
+      return "#f43f5e";
+    case "WARN":
+      return "#f59e0b";
+    case "STANDBY": // PLC연동 예비대기: 기존처럼 가스색을 담백하게 유지(밸브 닫힘은 링·핸들로 구분)
+    case "SUPPLY":
+    case "NORMAL":
+    default:
+      return gasColor || "#38bdf8";
+  }
+}
+
+/** 단독 모드 게이지 바늘 색 (압력·운영상태 톤) */
+function toneNeedleColor(tone: CylinderDisplayTone): string {
+  switch (tone) {
+    case "UNUSED":
+    case "WAITING":
+      return "#64748b";
+    case "MAINTENANCE":
+    case "FAULT":
+      return "#a855f7";
+    case "REPLACE":
+      return "#e11d48";
+    case "WARN":
+      return "#d97706";
+    default:
+      return "#059669";
+  }
+}
+
+function toneNeedleEmissive(tone: CylinderDisplayTone): string {
+  if (tone === "MAINTENANCE" || tone === "FAULT") return "#c084fc";
+  if (tone === "UNUSED" || tone === "WAITING") return "#1e293b";
+  return "#047857";
 }
 
 function updateCylinderRig(
@@ -837,13 +872,34 @@ function updateCylinderRig(
 
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
 
-/** 배관·게이지 테두리 색: 공급중=초록 / 점검중=보라 / 미사용·실측대기·차단=회색 */
+/** 배관·게이지 테두리 색
+ *   · PLC연동: 공급중=초록 / 점검중=보라 / 미사용·실측대기·차단=회색 (기존 그대로)
+ *   · 단독(soloTone 전달): 정상=가스 기본색 / 주의=황색 / 교체필요=경고색 / 점검=보라 / 미사용·실측대기=회색
+ */
 function sideLineColor(
   supply: boolean,
   opStatus: CylinderOperationStatus,
-  unavailable: boolean
+  unavailable: boolean,
+  soloTone: CylinderDisplayTone | null = null,
+  gasColor = "#38bdf8"
 ): string {
   if (supply) return "#10b981";
+  if (soloTone) {
+    switch (soloTone) {
+      case "MAINTENANCE":
+      case "FAULT":
+        return "#a855f7";
+      case "REPLACE":
+        return "#f43f5e";
+      case "WARN":
+        return "#f59e0b";
+      case "UNUSED":
+      case "WAITING":
+        return "#475569";
+      default:
+        return gasColor;
+    }
+  }
   if (opStatus === "MAINTENANCE") return "#a855f7";
   if (opStatus === "UNUSED" || unavailable) return "#475569";
   return "#475569";
@@ -853,7 +909,9 @@ function applyPipeMaterial(
   mat: THREE.MeshStandardMaterial,
   supply: boolean,
   opStatus: CylinderOperationStatus,
-  unavailable: boolean
+  unavailable: boolean,
+  soloTone: CylinderDisplayTone | null = null,
+  gasColor = "#38bdf8"
 ) {
   if (supply) {
     mat.color.set("#10b981");
@@ -861,7 +919,51 @@ function applyPipeMaterial(
     mat.emissiveIntensity = 0.45;
     mat.opacity = 0.48;
     mat.depthWrite = false;
-  } else if (opStatus === "MAINTENANCE") {
+    return;
+  }
+  // 단독 모드: 밸브(공급) 정보 없이 상태 톤으로만 배관 색을 정한다
+  if (soloTone) {
+    switch (soloTone) {
+      case "MAINTENANCE":
+      case "FAULT":
+        mat.color.set("#a855f7");
+        mat.emissive.set("#9333ea");
+        mat.emissiveIntensity = 0.4;
+        mat.opacity = 0.72;
+        mat.depthWrite = false;
+        return;
+      case "REPLACE":
+        mat.color.set("#f43f5e");
+        mat.emissive.set("#be123c");
+        mat.emissiveIntensity = 0.45;
+        mat.opacity = 0.62;
+        mat.depthWrite = false;
+        return;
+      case "WARN":
+        mat.color.set("#f59e0b");
+        mat.emissive.set("#b45309");
+        mat.emissiveIntensity = 0.35;
+        mat.opacity = 0.66;
+        mat.depthWrite = false;
+        return;
+      case "UNUSED":
+      case "WAITING":
+        mat.color.set("#334155");
+        mat.emissive.set("#000000");
+        mat.emissiveIntensity = 0;
+        mat.opacity = 0.92;
+        mat.depthWrite = true;
+        return;
+      default: // NORMAL — 단독 정상 = 가스 기본색
+        mat.color.set(gasColor);
+        mat.emissive.set(gasColor);
+        mat.emissiveIntensity = 0.2;
+        mat.opacity = 0.66;
+        mat.depthWrite = false;
+        return;
+    }
+  }
+  if (opStatus === "MAINTENANCE") {
     // 점검중 라인: 보라색 + 약한 발광으로 '공급중(초록)'과 확실히 구분
     mat.color.set("#a855f7");
     mat.emissive.set("#9333ea");
@@ -1013,15 +1115,18 @@ function draw2DFallback(
   ctx.strokeStyle = "#cbd5e1";
   ctx.stroke();
 
-  // 좌우 배관 (실린더 밸브 → 레귤레이터): 공급중=초록 / 점검중=보라 / 미사용·실측대기·차단=회색
+  // 좌우 배관 (실린더 밸브 → 레귤레이터)
+  //  · PLC연동: 공급중=초록 / 점검중=보라 / 미사용·실측대기·차단=회색 (기존)
+  //  · 단독: 밸브 대신 상태 톤 → 정상=가스 기본색 / 주의=황색 / 교체필요=경고색 / 점검=보라 / 미사용·실측대기=회색
   const drawPipe = (
     xSide: number,
     isOpen: boolean,
     opStatus: CylinderOperationStatus,
-    unavailable: boolean
+    unavailable: boolean,
+    soloTone: CylinderDisplayTone | null
   ) => {
     ctx.lineWidth = 5;
-    ctx.strokeStyle = sideLineColor(isOpen, opStatus, unavailable);
+    ctx.strokeStyle = sideLineColor(isOpen, opStatus, unavailable, soloTone, inst.gasColor);
     ctx.beginPath();
     ctx.moveTo(pxX(xSide * CYL_X), pxY(valveTopY));
     ctx.lineTo(pxX(xSide * (CYL_X + 0.45)), pxY(valveTopY + 0.1));
@@ -1029,30 +1134,52 @@ function draw2DFallback(
     ctx.lineTo(pxX(xSide * 0.92), regBottomPx);
     ctx.stroke();
   };
-  drawPipe(-1, inst.isAOpen, inst.opA, inst.aUnavailable);
-  drawPipe(1, inst.isBOpen, inst.opB, inst.bUnavailable);
+  drawPipe(-1, inst.isAOpen, inst.opA, inst.aUnavailable, inst.standalone ? inst.aTone : null);
+  drawPipe(1, inst.isBOpen, inst.opB, inst.bUnavailable, inst.standalone ? inst.bTone : null);
 
-  // 출구 배관
-  ctx.strokeStyle = inst.isAOpen || inst.isBOpen ? "#38bdf8" : "#475569";
+  // 출구 배관 (단독은 유체 흐름 없이 상태 색)
+  const soloAnyInService =
+    inst.standalone &&
+    ((inst.opA === "NORMAL" && !inst.aUnavailable) || (inst.opB === "NORMAL" && !inst.bUnavailable));
+  ctx.strokeStyle = inst.standalone
+    ? soloAnyInService
+      ? inst.gasColor || "#38bdf8"
+      : "#475569"
+    : inst.isAOpen || inst.isBOpen
+      ? "#38bdf8"
+      : "#475569";
   ctx.beginPath();
   ctx.moveTo(pxX(0), regTopPx);
   ctx.lineTo(pxX(0), pxY(REG_Y + REG_H / 2 + 0.34));
   ctx.stroke();
 
-  // 게이지 바늘 (고대비 화이트 다이얼 + 컬러 구간 호) — 비공급(점검·미사용·실측대기·차단)은 0 위치로 복귀
+  // 게이지 바늘 (고대비 화이트 다이얼 + 컬러 구간 호)
+  //  · PLC연동: 비공급(점검·미사용·실측대기·차단)은 0 위치로 복귀 (기존)
+  //  · 단독: 밸브 정보가 없으므로 압력값을 그대로 지침에 표시(실측대기만 0)
   const drawGauge = (
     gx: number,
     pct: number,
     active: boolean,
     opStatus: CylinderOperationStatus,
-    unavailable: boolean
+    unavailable: boolean,
+    tone: CylinderDisplayTone
   ) => {
     const r = 0.31 * PX_PER_UNIT;
-    const rimColor = active
-      ? "#10b981"
-      : opStatus === "MAINTENANCE"
-        ? "#c084fc"
-        : "#cbd5e1";
+    const rimColor = inst.standalone
+      ? tone === "UNUSED" || tone === "WAITING"
+        ? "#64748b"
+        : tone === "MAINTENANCE" || tone === "FAULT"
+          ? "#c084fc"
+          : tone === "REPLACE"
+            ? "#fb7185"
+            : tone === "WARN"
+              ? "#fbbf24"
+              : inst.gasColor || "#38bdf8"
+      : active
+        ? "#10b981"
+        : opStatus === "MAINTENANCE"
+          ? "#c084fc"
+          : "#cbd5e1";
     ctx.beginPath();
     ctx.arc(gx, gaugeY, r, 0, Math.PI * 2);
     ctx.fillStyle = "#f8fafc";
@@ -1075,18 +1202,34 @@ function draw2DFallback(
     ctx.strokeStyle = "#10b981";
     ctx.stroke();
 
-    const needlePct = active ? pct : 0;
+    const needlePct = inst.standalone
+      ? unavailable
+        ? 0
+        : pct
+      : active
+        ? pct
+        : 0;
     const angle = (-125 + (needlePct / 100) * 250) * (Math.PI / 180);
     ctx.beginPath();
     ctx.moveTo(gx, gaugeY);
     ctx.lineTo(gx + Math.sin(angle) * 0.23 * PX_PER_UNIT, gaugeY - Math.cos(angle) * 0.23 * PX_PER_UNIT);
-    ctx.strokeStyle = active
-      ? "#059669"
-      : opStatus === "MAINTENANCE"
-        ? "#a855f7"
-        : unavailable || opStatus === "UNUSED"
-          ? "#64748b"
-          : "#dc2626";
+    ctx.strokeStyle = inst.standalone
+      ? tone === "UNUSED" || tone === "WAITING"
+        ? "#64748b"
+        : tone === "MAINTENANCE" || tone === "FAULT"
+          ? "#a855f7"
+          : tone === "REPLACE"
+            ? "#e11d48"
+            : tone === "WARN"
+              ? "#d97706"
+              : "#059669"
+      : active
+        ? "#059669"
+        : opStatus === "MAINTENANCE"
+          ? "#a855f7"
+          : unavailable || opStatus === "UNUSED"
+            ? "#64748b"
+            : "#dc2626";
     ctx.lineWidth = 2.8;
     ctx.stroke();
 
@@ -1096,10 +1239,10 @@ function draw2DFallback(
     ctx.fill();
   };
 
-  drawGauge(pxX(-0.96), inst.pctA, inst.isAOpen, inst.opA, inst.aUnavailable);
-  drawGauge(pxX(0.96), inst.pctB, inst.isBOpen, inst.opB, inst.bUnavailable);
+  drawGauge(pxX(-0.96), inst.pctA, inst.isAOpen, inst.opA, inst.aUnavailable, inst.aTone);
+  drawGauge(pxX(0.96), inst.pctB, inst.isBOpen, inst.opB, inst.bUnavailable, inst.bTone);
 
-  // 중앙 셀렉터
+  // 중앙 셀렉터 — 단독 모드에서는 밸브 방향을 모르므로 중립(위쪽) 위치
   ctx.beginPath();
   ctx.arc(pxX(0), gaugeY, 0.24 * PX_PER_UNIT, 0, Math.PI * 2);
   ctx.fillStyle = "#0f172a";
@@ -1107,8 +1250,9 @@ function draw2DFallback(
   ctx.lineWidth = 2.5;
   ctx.strokeStyle = "#38bdf8";
   ctx.stroke();
-  const dialAngle =
-    inst.isAOpen && !inst.isBOpen
+  const dialAngle = inst.standalone
+    ? 0
+    : inst.isAOpen && !inst.isBOpen
       ? -0.75
       : inst.isBOpen && !inst.isAOpen
         ? 0.75
@@ -1118,7 +1262,7 @@ function draw2DFallback(
   ctx.beginPath();
   ctx.moveTo(pxX(0), gaugeY);
   ctx.lineTo(pxX(0) + Math.sin(dialAngle) * 0.18 * PX_PER_UNIT, gaugeY - Math.cos(dialAngle) * 0.18 * PX_PER_UNIT);
-  ctx.strokeStyle = inst.isAOpen || inst.isBOpen ? "#34d399" : "#64748b";
+  ctx.strokeStyle = inst.standalone ? "#64748b" : inst.isAOpen || inst.isBOpen ? "#34d399" : "#64748b";
   ctx.lineWidth = 3.5;
   ctx.stroke();
 
@@ -1129,13 +1273,16 @@ function draw2DFallback(
     open: boolean,
     alert: boolean,
     opStatus: CylinderOperationStatus,
-    unavailable: boolean
+    unavailable: boolean,
+    tone: CylinderDisplayTone
   ) => {
     const w = CYL_R * 2 * PX_PER_UNIT;
     const topPx = pxY(CYL_BODY_BOTTOM + CYL_BODY_HEIGHT);
     const bottomPx = pxY(CYL_BODY_BOTTOM);
-    const col =
-      opStatus === "UNUSED"
+    // 단독 모드는 압력 톤 그대로, PLC연동은 기존 색 규칙 그대로
+    const col = inst.standalone
+      ? toneColor(tone, inst.gasColor)
+      : opStatus === "UNUSED"
         ? "#475569"
         : opStatus === "MAINTENANCE"
           ? "#a855f7"
@@ -1150,8 +1297,17 @@ function draw2DFallback(
     ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
     ctx.fill();
     ctx.lineWidth = 2.5;
-    ctx.strokeStyle =
-      opStatus === "UNUSED"
+    ctx.strokeStyle = inst.standalone
+      ? tone === "UNUSED" || tone === "WAITING"
+        ? "rgba(148,163,184,0.45)"
+        : tone === "MAINTENANCE" || tone === "FAULT"
+          ? "#c084fc"
+          : tone === "REPLACE"
+            ? "#fb7185"
+            : tone === "WARN"
+              ? "#fbbf24"
+              : inst.gasColor || "#38bdf8"
+      : opStatus === "UNUSED"
         ? "rgba(148,163,184,0.45)"
         : opStatus === "MAINTENANCE"
           ? "#c084fc"
@@ -1166,6 +1322,7 @@ function draw2DFallback(
     ctx.fillStyle = col;
     ctx.fill();
 
+    // 상승 기포는 공급중(밸브 OPEN)일 때만 — 단독 모드에서는 밸브 정보를 쓰지 않으므로 표시 안 함
     if (open && opStatus === "NORMAL") {
       const p = (animTime * 0.8) % 1;
       ctx.beginPath();
@@ -1181,7 +1338,8 @@ function draw2DFallback(
     inst.isAOpen,
     inst.isADanger || inst.isAEmpty,
     inst.opA,
-    inst.aUnavailable
+    inst.aUnavailable,
+    inst.aTone
   );
   drawCyl(
     pxX(CYL_X),
@@ -1189,7 +1347,8 @@ function draw2DFallback(
     inst.isBOpen,
     inst.isBDanger || inst.isBEmpty,
     inst.opB,
-    inst.bUnavailable
+    inst.bUnavailable,
+    inst.bTone
   );
   ctx.restore();
 
@@ -1458,30 +1617,20 @@ function renderTick() {
     const frameVerdict: { value: GuardDirective } = { value: "draw" };
 
     e.instances.forEach((inst) => {
-      const colA = resolveColor(
-        inst.isADanger,
-        inst.isAFault,
-        inst.isAWarn,
-        inst.isAEmpty,
-        inst.gasColor,
-        inst.opA,
-        inst.aUnavailable
-      );
-      const colB = resolveColor(
-        inst.isBDanger,
-        inst.isBFault,
-        inst.isBWarn,
-        inst.isBEmpty,
-        inst.gasColor,
-        inst.opB,
-        inst.bUnavailable
-      );
+      // 실린더 본채 색은 상태 톤으로 결정합니다.
+      //  · 단독 모드: 정상=가스 기본색 / 주의=황색 / 교체필요=경고색 / 점검=보라 / 미사용·실측대기=회색 (압력 기준)
+      //  · PLC연동: 공급중(정상)=가스색 / 공급중(주의)=황색 / 공급중(소진)·교체필요=경고색 / 대기중=가스색 / 점검=보라 …
+      const colA = new THREE.Color(toneColor(inst.aTone, inst.gasColor));
+      const colB = new THREE.Color(toneColor(inst.bTone, inst.gasColor));
 
       // 점검중·미사용·실측대기 실린더는 밸브가 열려 있어도 공급중으로 취급하지 않음
       const aInService = inst.opA === "NORMAL" && !inst.aUnavailable;
       const bInService = inst.opB === "NORMAL" && !inst.bUnavailable;
       const aSupply = inst.isAOpen && aInService;
       const bSupply = inst.isBOpen && bInService;
+      // 단독 모드에서는 밸브(공급)·유체 애니메이션 없이 상태 톤만으로 배관·게이지 색을 정한다
+      const aSoloTone = inst.standalone ? inst.aTone : null;
+      const bSoloTone = inst.standalone ? inst.bTone : null;
 
       updateCylinderRig(
         cylA,
@@ -1505,77 +1654,138 @@ function renderTick() {
       );
 
       // 압력 게이지 바늘 회전 (0% = +125deg, 100% = -125deg)
-      // · 미공급(점검중·미사용·실측대기·차단)은 바늘을 0 위치로 내려 차단 상태를 표시
-      const aPctForNeedle = aSupply ? Math.max(0, Math.min(100, inst.pctA)) : 0;
-      const bPctForNeedle = bSupply ? Math.max(0, Math.min(100, inst.pctB)) : 0;
+      //  · PLC연동: 미공급(점검중·미사용·실측대기·차단)은 0 위치로 내림 (기존)
+      //  · 단독: 밸브 정보가 없으므로 압력값을 그대로 지시(실측대기만 0)
+      const aPctForNeedle = inst.standalone
+        ? inst.aUnavailable
+          ? 0
+          : Math.max(0, Math.min(100, inst.pctA))
+        : aSupply
+          ? Math.max(0, Math.min(100, inst.pctA))
+          : 0;
+      const bPctForNeedle = inst.standalone
+        ? inst.bUnavailable
+          ? 0
+          : Math.max(0, Math.min(100, inst.pctB))
+        : bSupply
+          ? Math.max(0, Math.min(100, inst.pctB))
+          : 0;
       const radA = ((125 - (aPctForNeedle / 100) * 250) * Math.PI) / 180;
       const radB = ((125 - (bPctForNeedle / 100) * 250) * Math.PI) / 180;
       needleAPivot.rotation.z = radA;
       needleBPivot.rotation.z = radB;
 
-      const needleColorA = aSupply
-        ? "#059669"
-        : inst.opA === "MAINTENANCE"
-          ? "#a855f7"
-          : inst.aUnavailable || inst.opA === "UNUSED"
-            ? "#64748b"
-            : "#dc2626";
-      const needleColorB = bSupply
-        ? "#059669"
-        : inst.opB === "MAINTENANCE"
-          ? "#a855f7"
-          : inst.bUnavailable || inst.opB === "UNUSED"
-            ? "#64748b"
-            : "#dc2626";
-      const needleEmissiveA = aSupply
-        ? "#047857"
-        : inst.opA === "MAINTENANCE"
-          ? "#c084fc"
-          : "#1e293b";
-      const needleEmissiveB = bSupply
-        ? "#047857"
-        : inst.opB === "MAINTENANCE"
-          ? "#c084fc"
-          : "#1e293b";
+      const needleColorA = inst.standalone
+        ? toneNeedleColor(inst.aTone)
+        : aSupply
+          ? "#059669"
+          : inst.opA === "MAINTENANCE"
+            ? "#a855f7"
+            : inst.aUnavailable || inst.opA === "UNUSED"
+              ? "#64748b"
+              : "#dc2626";
+      const needleColorB = inst.standalone
+        ? toneNeedleColor(inst.bTone)
+        : bSupply
+          ? "#059669"
+          : inst.opB === "MAINTENANCE"
+            ? "#a855f7"
+            : inst.bUnavailable || inst.opB === "UNUSED"
+              ? "#64748b"
+              : "#dc2626";
+      const needleEmissiveA = inst.standalone
+        ? toneNeedleEmissive(inst.aTone)
+        : aSupply
+          ? "#047857"
+          : inst.opA === "MAINTENANCE"
+            ? "#c084fc"
+            : "#1e293b";
+      const needleEmissiveB = inst.standalone
+        ? toneNeedleEmissive(inst.bTone)
+        : bSupply
+          ? "#047857"
+          : inst.opB === "MAINTENANCE"
+            ? "#c084fc"
+            : "#1e293b";
 
       needleAMat.color.set(needleColorA);
       needleAMat.emissive.set(needleEmissiveA);
-      needleAMat.emissiveIntensity = aSupply || inst.opA === "MAINTENANCE" ? 0.85 : 0.25;
+      needleAMat.emissiveIntensity = inst.standalone
+        ? inst.aTone === "UNUSED" || inst.aTone === "WAITING"
+          ? 0.1
+          : 0.7
+        : aSupply || inst.opA === "MAINTENANCE"
+          ? 0.85
+          : 0.25;
       needleBMat.color.set(needleColorB);
       needleBMat.emissive.set(needleEmissiveB);
-      needleBMat.emissiveIntensity = bSupply || inst.opB === "MAINTENANCE" ? 0.85 : 0.25;
+      needleBMat.emissiveIntensity = inst.standalone
+        ? inst.bTone === "UNUSED" || inst.bTone === "WAITING"
+          ? 0.1
+          : 0.7
+        : bSupply || inst.opB === "MAINTENANCE"
+          ? 0.85
+          : 0.25;
 
-      // 게이지 테두리: 공급중=초록 발광 / 점검중=보라 발광 / 미사용·실측대기=회색
-      if (aSupply) {
-        gaugeRingAMat.color.set("#34d399");
-        gaugeRingAMat.emissive.set("#10b981");
-        gaugeRingAMat.emissiveIntensity = 0.85;
-      } else if (inst.opA === "MAINTENANCE") {
-        gaugeRingAMat.color.set("#c084fc");
-        gaugeRingAMat.emissive.set("#a855f7");
-        gaugeRingAMat.emissiveIntensity = 0.65;
-      } else {
-        gaugeRingAMat.color.set(inst.opA === "UNUSED" || inst.aUnavailable ? "#64748b" : "#94a3b8");
-        gaugeRingAMat.emissive.set("#000000");
-        gaugeRingAMat.emissiveIntensity = 0;
-      }
+      // 게이지 테두리
+      //  · PLC연동: 공급중=초록 발광 / 점검중=보라 / 미사용·실측대기=회색 (기존)
+      //  · 단독: 정상=가스 기본색 발광 / 주의=황색 / 교체필요=경고색 / 점검=보라 / 미사용·실측대기=회색
+      const applyRing = (
+        mat: THREE.MeshStandardMaterial,
+        tone: CylinderDisplayTone,
+        supply: boolean,
+        op: CylinderOperationStatus,
+        unavailable: boolean
+      ) => {
+        if (inst.standalone) {
+          if (tone === "UNUSED" || tone === "WAITING") {
+            mat.color.set("#64748b");
+            mat.emissive.set("#000000");
+            mat.emissiveIntensity = 0;
+          } else if (tone === "MAINTENANCE" || tone === "FAULT") {
+            mat.color.set("#c084fc");
+            mat.emissive.set("#a855f7");
+            mat.emissiveIntensity = 0.65;
+          } else if (tone === "REPLACE") {
+            mat.color.set("#fb7185");
+            mat.emissive.set("#f43f5e");
+            mat.emissiveIntensity = 0.7;
+          } else if (tone === "WARN") {
+            mat.color.set("#fbbf24");
+            mat.emissive.set("#f59e0b");
+            mat.emissiveIntensity = 0.7;
+          } else {
+            mat.color.set(inst.gasColor);
+            mat.emissive.set(inst.gasColor);
+            mat.emissiveIntensity = 0.55;
+          }
+          return;
+        }
+        if (supply) {
+          mat.color.set("#34d399");
+          mat.emissive.set("#10b981");
+          mat.emissiveIntensity = 0.85;
+        } else if (op === "MAINTENANCE") {
+          mat.color.set("#c084fc");
+          mat.emissive.set("#a855f7");
+          mat.emissiveIntensity = 0.65;
+        } else {
+          mat.color.set(op === "UNUSED" || unavailable ? "#64748b" : "#94a3b8");
+          mat.emissive.set("#000000");
+          mat.emissiveIntensity = 0;
+        }
+      };
+      applyRing(gaugeRingAMat, inst.aTone, aSupply, inst.opA, inst.aUnavailable);
+      applyRing(gaugeRingBMat, inst.bTone, bSupply, inst.opB, inst.bUnavailable);
 
-      if (bSupply) {
-        gaugeRingBMat.color.set("#34d399");
-        gaugeRingBMat.emissive.set("#10b981");
-        gaugeRingBMat.emissiveIntensity = 0.85;
-      } else if (inst.opB === "MAINTENANCE") {
-        gaugeRingBMat.color.set("#c084fc");
-        gaugeRingBMat.emissive.set("#a855f7");
-        gaugeRingBMat.emissiveIntensity = 0.65;
-      } else {
-        gaugeRingBMat.color.set(inst.opB === "UNUSED" || inst.bUnavailable ? "#64748b" : "#94a3b8");
-        gaugeRingBMat.emissive.set("#000000");
-        gaugeRingBMat.emissiveIntensity = 0;
-      }
-
-      // 중앙 셀렉터 다이얼 방향 (좌측 A 공급=+42deg, 우측 B 공급=-42deg, 동시=0deg, 차단=180deg)
-      if (aSupply && !bSupply) {
+      // 중앙 셀렉터 다이얼
+      //  · PLC연동: 좌측 A 공급=+42deg, 우측 B 공급=-42deg, 동시=0deg, 차단=180deg (기존)
+      //  · 단독: 밸브 방향을 쓰지 않으므로 중립(위쪽) 고정 + 회색
+      if (inst.standalone) {
+        dialPivot.rotation.z = 0;
+        dialMat.color.set("#64748b");
+        dialMat.emissive.set("#1e293b");
+      } else if (aSupply && !bSupply) {
         dialPivot.rotation.z = (42 * Math.PI) / 180;
         dialMat.color.set("#34d399");
         dialMat.emissive.set("#10b981");
@@ -1594,12 +1804,30 @@ function renderTick() {
       }
 
       // 배관 발광 상태 (공급중인 라인은 반투명 글래스 튜브로 내부 스트림이 투과되어 보임)
-      //  · 점검중=보라 / 미사용·실측대기·차단=회색으로 확실히 구분
-      applyPipeMaterial(pipeAMat, aSupply, inst.opA, inst.aUnavailable);
-      applyPipeMaterial(pipeBMat, bSupply, inst.opB, inst.bUnavailable);
+      //  · PLC연동: 점검중=보라 / 미사용·실측대기·차단=회색으로 확실히 구분 (기존)
+      //  · 단독: 밸브 대신 상태 톤(정상=가스색/주의/교체필요/점검/미사용)으로 색을 정한다
+      applyPipeMaterial(pipeAMat, aSupply, inst.opA, inst.aUnavailable, aSoloTone, inst.gasColor);
+      applyPipeMaterial(pipeBMat, bSupply, inst.opB, inst.bUnavailable, bSoloTone, inst.gasColor);
 
       const anySupply = aSupply || bSupply;
-      if (anySupply) {
+      const soloAnyInService =
+        inst.standalone &&
+        ((inst.opA === "NORMAL" && !inst.aUnavailable) || (inst.opB === "NORMAL" && !inst.bUnavailable));
+      if (inst.standalone) {
+        if (soloAnyInService) {
+          pipeOutMat.color.set(inst.gasColor);
+          pipeOutMat.emissive.set(inst.gasColor);
+          pipeOutMat.emissiveIntensity = 0.18;
+          pipeOutMat.opacity = 0.66;
+          pipeOutMat.depthWrite = false;
+        } else {
+          pipeOutMat.color.set("#475569");
+          pipeOutMat.emissive.set("#000000");
+          pipeOutMat.emissiveIntensity = 0;
+          pipeOutMat.opacity = 0.92;
+          pipeOutMat.depthWrite = true;
+        }
+      } else if (anySupply) {
         pipeOutMat.color.set("#0ea5e9");
         pipeOutMat.emissive.set("#0284c7");
         pipeOutMat.emissiveIntensity = 0.52;
@@ -1613,6 +1841,7 @@ function renderTick() {
         pipeOutMat.depthWrite = true;
       }
 
+      // 유체 펄스는 PLC연동 모드의 실제 공급중(밸브 OPEN)에서만 흘립니다.
       updateFlowBeads(flowBeadsA, curveA, aSupply, "#6ee7b7", e.animTime, 0.85);
       updateFlowBeads(flowBeadsB, curveB, bSupply, "#6ee7b7", e.animTime, 0.85);
       updateFlowBeads(flowBeadsOut, curveOut, anySupply, "#7dd3fc", e.animTime, 1.15);
@@ -1683,10 +1912,17 @@ export default function ThreeBankAssemblyCanvas({
   // 소진경보(단독) 운영 상태: 정상운영 / 점검중 / 사용안함
   const opA = getCylinderOperationStatus(chA, depletionAlarmMode);
   const opB = getCylinderOperationStatus(chB, depletionAlarmMode);
+  const standalone = depletionAlarmMode === "STANDALONE";
 
   // 실측값이 없는 상태(가상데이터 OFF + PLC 미연결 · 모의 PLC 차단)에서는 잔량·수치를 신뢰하지 않음
   const aUnavailable = Boolean(dataUnavailable || chA.pressureUnavailable);
   const bUnavailable = Boolean(dataUnavailable || chB.pressureUnavailable);
+
+  // 화면 표시 상태 톤 — 단독은 압력·운영상태만, PLC연동은 밸브·소진비트 포함(기존)
+  const displayA = getCylinderDisplayState(chA, depletionAlarmMode, { unavailable: aUnavailable });
+  const displayB = getCylinderDisplayState(chB, depletionAlarmMode, { unavailable: bUnavailable });
+  const aTone = displayA.tone;
+  const bTone = displayB.tone;
 
   const pctA = aUnavailable
     ? 0
@@ -1699,17 +1935,14 @@ export default function ThreeBankAssemblyCanvas({
       ? 100
       : Math.max(0, Math.min(100, metaB.realMassPct));
 
-  const rawAOpen = chA.valveState === 0;
-  const rawBOpen = chB.valveState === 0;
-
   // 점검중·미사용·실측대기 실린더는 밸브가 열려 있어도 공급중으로 취급하지 않음
-  const isAOpen = rawAOpen && opA === "NORMAL" && !aUnavailable;
-  const isBOpen = rawBOpen && opB === "NORMAL" && !bUnavailable;
+  //  · 단독 모드에서는 밸브 정보를 쓰지 않으므로 항상 false → 유체 흐름·밸브 회전 없음
+  const isAOpen = displayA.isOpen;
+  const isBOpen = displayB.isOpen;
 
-  const isAEmpty =
-    !rawAOpen && !aUnavailable && isChannelDepleted(chA, depletionAlarmMode);
-  const isBEmpty =
-    !rawBOpen && !bUnavailable && isChannelDepleted(chB, depletionAlarmMode);
+  // 교체필요(소진) 표시 — 단독은 밸브와 무관하게 압력 임계 이하이면 표시
+  const isAEmpty = aTone === "REPLACE";
+  const isBEmpty = bTone === "REPLACE";
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -1738,6 +1971,9 @@ export default function ThreeBankAssemblyCanvas({
       opB,
       aUnavailable,
       bUnavailable,
+      aTone,
+      bTone,
+      standalone,
     });
 
     startRenderLoop();
@@ -1760,6 +1996,9 @@ export default function ThreeBankAssemblyCanvas({
     opB,
     aUnavailable,
     bUnavailable,
+    aTone,
+    bTone,
+    standalone,
   ]);
 
   return (
