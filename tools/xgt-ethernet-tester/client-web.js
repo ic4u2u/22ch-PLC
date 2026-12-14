@@ -11,6 +11,7 @@ const {
   toHex,
   fromHex,
   buildWordReadRequest,
+  buildContinuousReadRequest,
   buildWordWriteRequest,
   parseXgtFrame,
 } = require("./xgt-protocol");
@@ -22,6 +23,7 @@ let tcpSocket = null;
 let connectedTarget = null;
 let invokeCounter = 1;
 let lastTxTime = 0;
+let lastDVarName = ""; // 최근 D영역(%DB) 연속 읽기 대상 (RX 로그에서 bar 환산 표시용)
 let txCount = 0;
 let rxCount = 0;
 
@@ -162,7 +164,13 @@ const server = http.createServer(async (req, res) => {
         const parsed = parseXgtFrame(data);
         if (parsed.isXgt) {
           let summary = `[LSIS-XGT] ${parsed.direction} · Cmd=0x${parsed.command.toString(16).toUpperCase()}`;
-          if (typeof parsed.value === "number") {
+          if (Array.isArray(parsed.words) && parsed.words.length > 1) {
+            const isDB = /^%DB/i.test(lastDVarName || "");
+            const vals = (isDB ? parsed.words : parsed.wordsU).map((v) =>
+              isDB ? (v / 10).toFixed(1) : String(v)
+            );
+            summary += ` · ${parsed.words.length}워드 = ${vals.join(" / ")}`;
+          } else if (typeof parsed.value === "number") {
             summary += ` · 수신값 = ${parsed.value} (×0.1 환산: ${(parsed.value / 10).toFixed(1)})`;
           } else if (parsed.errorCode === 0) {
             summary += " · 정상 처리 완료 (Error=0)";
@@ -221,13 +229,27 @@ const server = http.createServer(async (req, res) => {
       if (!tcpSocket || !connectedTarget) {
         return sendJson(res, 400, { ok: false, error: "먼저 [연결] 버튼을 눌러 서버/PLC에 접속해 주세요." });
       }
-      const { mode, variableName = "%MW0", wordValue = 0, payload = "" } = await readJsonBody(req);
+      const {
+        mode,
+        variableName = "%MW0",
+        wordValue = 0,
+        payload = "",
+        startD: startD_ = 100,
+        wordCount: wordCount_ = 22,
+      } = await readJsonBody(req);
       let buf;
       let detail = "";
 
       if (mode === "xgt_read") {
         buf = buildWordReadRequest(variableName, invokeCounter++);
         detail = `[XGT 읽기 요청] 번지: ${variableName.toUpperCase()}`;
+      } else if (mode === "xgt_read_d") {
+        const startD = Number(startD_ ?? 100);
+        const wordCount = Math.max(1, Math.min(128, Number(wordCount_ ?? 22)));
+        const varName = `%DB${startD * 2}`;
+        lastDVarName = varName;
+        buf = buildContinuousReadRequest(varName, wordCount, invokeCounter++);
+        detail = `[XGT D영역 읽기] D${startD}~D${startD + wordCount - 1} (${wordCount}W · ${varName} · ${wordCount * 2}B)`;
       } else if (mode === "xgt_write") {
         buf = buildWordWriteRequest(variableName, Number(wordValue) || 0, invokeCounter++);
         detail = `[XGT 쓰기 요청] 번지: ${variableName.toUpperCase()} ← 값 ${Number(wordValue) || 0}`;
@@ -255,11 +277,17 @@ const server = http.createServer(async (req, res) => {
   // 6) XGT 프레임 미리보기 생성
   if (req.method === "POST" && url.pathname === "/api/build-frame") {
     try {
-      const { mode = "xgt_read", variableName = "%MW0", wordValue = 0 } = await readJsonBody(req);
-      const buf =
-        mode === "xgt_write"
-          ? buildWordWriteRequest(variableName, Number(wordValue) || 0, 0)
-          : buildWordReadRequest(variableName, 0);
+      const { mode = "xgt_read", variableName = "%MW0", wordValue = 0, startD: startD_ = 100, wordCount: wordCount_ = 22 } = await readJsonBody(req);
+      let buf;
+      if (mode === "xgt_read") {
+        buf = buildWordReadRequest(variableName, 0);
+      } else if (mode === "xgt_read_d") {
+        const startD = Number(startD_ ?? 100);
+        const wordCount = Math.max(1, Math.min(128, Number(wordCount_ ?? 22)));
+        buf = buildContinuousReadRequest(`%DB${startD * 2}`, wordCount, 0);
+      } else {
+        buf = buildWordWriteRequest(variableName, Number(wordValue) || 0, 0);
+      }
       sendJson(res, 200, { ok: true, hex: toHex(buf), bytes: buf.length });
     } catch (e) {
       sendJson(res, 400, { ok: false, error: e.message });

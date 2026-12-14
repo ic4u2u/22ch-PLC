@@ -78,6 +78,30 @@ function buildWordReadRequest(variableName, invokeId = 0) {
   return Buffer.concat([header, instruction]);
 }
 
+/**
+ * XGT 연속 읽기 요청 프레임 생성 (DataType 0x0014, Byte Length 지정)
+ * 예: %DB200(=%D100) 44바이트 → D100~D121 22워드
+ */
+function buildContinuousReadRequest(variableName, wordCount = 1, invokeId = 0) {
+  const nameBuf = Buffer.from(variableName.trim().toUpperCase(), "ascii");
+  const byteCount = Math.max(2, Math.min(256, Number(wordCount || 1) * 2));
+  const instruction = Buffer.alloc(12 + nameBuf.length);
+  instruction.writeUInt16LE(CMD.READ_REQ, 0);     // Command: 54 00
+  instruction.writeUInt16LE(DATA_TYPE.CONTINUOUS, 2); // Data Type: 14 00 (연속 바이트)
+  instruction.writeUInt16LE(0x0000, 4);           // Reserved
+  instruction.writeUInt16LE(0x0001, 6);           // Block Count: 01 00
+  instruction.writeUInt16LE(nameBuf.length, 8);   // Variable Name Length
+  nameBuf.copy(instruction, 10);                  // Variable Name ASCII (예: %DB200)
+  instruction.writeUInt16LE(byteCount, 10 + nameBuf.length); // Byte Length
+
+  const header = buildHeader({
+    sourceOfFrame: 0x33,
+    invokeId,
+    length: instruction.length,
+  });
+  return Buffer.concat([header, instruction]);
+}
+
 /** XGT 개별 워드 쓰기 요청 프레임 생성 */
 function buildWordWriteRequest(variableName, wordValue, invokeId = 0) {
   const nameBuf = Buffer.from(variableName.trim().toUpperCase(), "ascii");
@@ -242,6 +266,18 @@ function parseXgtFrame(buf) {
       const dataLen = buf.readUInt16LE(30);
       if (dataLen >= 2 && buf.length >= 34) {
         result.value = buf.readUInt16LE(32);
+        if (dataType === DATA_TYPE.CONTINUOUS) {
+          // 연속 읽기 응답: 워드 배열 디코딩 (부호 있는 값·부호 없는 값 모두 제공)
+          const words = [];
+          const wordsU = [];
+          for (let i = 0; i + 1 < dataLen && 32 + i + 1 < buf.length; i += 2) {
+            words.push(buf.readInt16LE(32 + i));
+            wordsU.push(buf.readUInt16LE(32 + i));
+          }
+          result.dataBytes = dataLen;
+          result.words = words;
+          result.wordsU = wordsU;
+        }
       }
     }
   } else if (command === CMD.WRITE_RES && buf.length >= 28) {
@@ -257,6 +293,7 @@ module.exports = {
   toHex,
   fromHex,
   buildWordReadRequest,
+  buildContinuousReadRequest,
   buildWordWriteRequest,
   buildWordReadResponse,
   buildContinuousReadResponse,

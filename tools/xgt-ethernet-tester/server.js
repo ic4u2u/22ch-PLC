@@ -28,6 +28,7 @@ for (let i = 0; i < 22; i++) {
   const isPrimaryA = i % 2 === 0;
   const pVal = isAcetylene ? (isPrimaryA ? 210 : 240) : (isPrimaryA ? 1200 : 1480);
   plcMemory.set(`%MW${100 + i}`, pVal);
+  plcMemory.set(`%DW${100 + i}`, pVal); // D100~D121(=%DB200~) 가상 값 (테스터 D영역 읽기용)
   plcMemory.set(`%MW${200 + i}`, isPrimaryA ? 0 : 1); // 0: OPEN, 1: SHUTOFF
 }
 
@@ -67,16 +68,20 @@ const server = net.createServer((socket) => {
         if (parsed.dataType === DATA_TYPE.CONTINUOUS && parsed.byteCount > 0) {
           const byteCount = Math.min(256, parsed.byteCount);
           const mbMatch = /^%MB(\d+)$/i.exec(varName.trim());
+          const dbMatch = /^%DB(\d+)$/i.exec(varName.trim());
           const mwMatch = /^%MW(\d+)$/i.exec(varName.trim());
-          const startWord = mbMatch
+          const startWord = dbMatch
+            ? Math.floor(Number(dbMatch[1]) / 2)
+            : mbMatch
             ? Math.floor(Number(mbMatch[1]) / 2)
             : mwMatch
             ? Number(mwMatch[1])
             : 0;
+          const keyPrefix = dbMatch ? "%DW" : "%MW";
           const wordCount = Math.ceil(byteCount / 2);
           const dataBuf = Buffer.alloc(byteCount, 0);
           for (let w = 0; w < wordCount; w++) {
-            const key = `%MW${startWord + w}`;
+            const key = `${keyPrefix}${startWord + w}`;
             const val = plcMemory.has(key) ? plcMemory.get(key) : 0;
             if (w * 2 + 1 < byteCount) {
               dataBuf.writeUInt16LE(val & 0xffff, w * 2);
@@ -85,7 +90,7 @@ const server = net.createServer((socket) => {
           const res = buildContinuousReadResponse(parsed.invokeId, dataBuf, 0x0000);
           socket.write(res);
           console.log(
-            `   해석: [XGT 연속읽기] ${varName} (${byteCount}B / ${wordCount}W -> %MW${startWord}~%MW${
+            `   해석: [XGT 연속읽기] ${varName} (${byteCount}B / ${wordCount}W -> ${keyPrefix}${startWord}~${keyPrefix}${
               startWord + wordCount - 1
             })`
           );
