@@ -16,6 +16,7 @@ import {
   formatChannelPressure,
   formatPressureByUnit,
   getBankFacilityMeta,
+  getCylinderDisplayState,
   getDisplayGasName,
   getGasPhysicsMeta,
   getUiText,
@@ -67,6 +68,26 @@ export default function CylinderPairCard({
 
   // 상태별 실린더 액체 색상 결정 (중복 단어 없이 4글자 핵심 상태 배지로 정돈)
   const getCylinderColors = (ch: ChannelData) => {
+    // 단독(소진경보 단독) 모드: 밸브·PLC 소진비트 없이 압력·운영상태만으로 표시
+    if (ch.depletionAlarmMode !== "PLC_LINKED") {
+      const d = getCylinderDisplayState(ch, "STANDALONE");
+      switch (d.tone) {
+        case "UNUSED":
+          return { top: "#64748b", bottom: "#1e293b", stroke: "#94a3b8", glow: "none", badge: "⏸️ 미사용" };
+        case "MAINTENANCE":
+          return { top: "#c084fc", bottom: "#6b21a8", stroke: "#a855f7", glow: "rgba(168,85,247,0.45)", badge: "🔧 점검중" };
+        case "WAITING":
+          return { top: "#475569", bottom: "#1e293b", stroke: "#64748b", glow: "none", badge: "⏸️ 실측대기" };
+        case "FAULT":
+          return { top: "#c084fc", bottom: "#6b21a8", stroke: "#a855f7", glow: "rgba(168,85,247,0.45)", badge: "⚡ 센서점검" };
+        case "REPLACE":
+          return { top: "#fb7185", bottom: "#be123c", stroke: "#f43f5e", glow: "rgba(244,63,94,0.5)", badge: "⚠️ 교체필요" };
+        case "WARN":
+          return { top: "#fbbf24", bottom: "#b45309", stroke: "#f59e0b", glow: "rgba(245,158,11,0.35)", badge: "⚠️ 주의" };
+        default:
+          return { top: "#38bdf8", bottom: "#0284c7", stroke: "#0ea5e9", glow: "rgba(14,165,233,0.35)", badge: "✅ 정상" };
+      }
+    }
     // 압력값이 없는 상태(모의 PLC 수신 차단 · 가상데이터 OFF 등) → 중립 회색 '실측대기'
     if (ch.pressureUnavailable) {
       return {
@@ -146,8 +167,10 @@ export default function CylinderPairCard({
   const colA = getCylinderColors(chA);
   const colB = getCylinderColors(chB);
 
-  const isAOpen = chA.valveState === 0;
-  const isBOpen = chB.valveState === 0;
+  // 단독(소진경보 단독) 모드에서는 밸브 OPEN/CLOSE를 상태 표시에 쓰지 않습니다.
+  const standalone = (chA.depletionAlarmMode ?? "STANDALONE") !== "PLC_LINKED";
+  const isAOpen = !standalone && chA.valveState === 0;
+  const isBOpen = !standalone && chB.valveState === 0;
   const hasAlarm =
     chA.status === "DANGER" ||
     chB.status === "DANGER" ||
@@ -191,7 +214,14 @@ export default function CylinderPairCard({
           </span>
         </div>
 
-        {/* 2행: A공급일 때는 A실린더 위(좌측), B공급일 때는 B실린더 위(우측)에 강조 배지 위치 */}
+        {/* 2행: PLC연동은 A공급/B공급 위치 배지, 단독은 밸브 대신 '압력 기준' 표기 */}
+        {standalone ? (
+          <div className="flex justify-center">
+            <span className="inline-flex items-center whitespace-nowrap rounded-lg border border-slate-600 bg-slate-800/90 px-3 py-1 text-xs font-black text-slate-200">
+              ⚖ 압력 기준
+            </span>
+          </div>
+        ) : (
         <div className="grid grid-cols-2 items-center gap-2">
           <div className="flex justify-start">
             {isAOpen ? (
@@ -224,6 +254,7 @@ export default function CylinderPairCard({
             )}
           </div>
         </div>
+        )}
       </div>
 
       {/* 2. 중앙 비주얼 모식도: [좌측 A실린더 계기판(4칸)] + [중앙 자동절체기 & A/B 실린더 SVG(4칸)] + [우측 B실린더 계기판(4칸)] */}
@@ -321,7 +352,8 @@ export default function CylinderPairCard({
               type="button"
               onClick={() => {
                 if (!isUnlocked) return onRequestPin();
-                onToggleValve(chA.id, isAOpen ? 1 : 0);
+                // 단독 모드에서는 표시용 isAOpen이 항상 false이므로 실제 밸브 상태로 반전
+                onToggleValve(chA.id, chA.valveState === 0 ? 1 : 0);
               }}
               className={`min-h-[38px] w-full whitespace-nowrap rounded-lg text-xs font-black tracking-wider transition-all shadow ${
                 isAOpen
@@ -329,7 +361,13 @@ export default function CylinderPairCard({
                   : "border border-slate-600 bg-slate-800/90 text-slate-300 hover:bg-emerald-600 hover:text-white"
               }`}
             >
-              {isAOpen ? uiText.supplying : uiText.standby}
+              {standalone
+                ? chA.valveState === 0
+                  ? "밸브 닫기"
+                  : "밸브 열기"
+                : isAOpen
+                  ? uiText.supplying
+                  : uiText.standby}
             </button>
             <div className="mt-1.5 rounded-md bg-slate-950/90 px-1.5 py-1 text-center text-[10.5px] font-bold text-slate-300 whitespace-nowrap">
               {chA.remainingText}
@@ -518,7 +556,7 @@ export default function CylinderPairCard({
               type="button"
               onClick={() => {
                 if (!isUnlocked) return onRequestPin();
-                onToggleValve(chB.id, isBOpen ? 1 : 0);
+                onToggleValve(chB.id, chB.valveState === 0 ? 1 : 0);
               }}
               className={`min-h-[38px] w-full whitespace-nowrap rounded-lg text-xs font-black tracking-wider transition-all shadow ${
                 isBOpen
@@ -526,7 +564,13 @@ export default function CylinderPairCard({
                   : "border border-slate-600 bg-slate-800/90 text-slate-300 hover:bg-emerald-600 hover:text-white"
               }`}
             >
-              {isBOpen ? uiText.supplying : uiText.standby}
+              {standalone
+                ? chB.valveState === 0
+                  ? "밸브 닫기"
+                  : "밸브 열기"
+                : isBOpen
+                  ? uiText.supplying
+                  : uiText.standby}
             </button>
             <div className="mt-1.5 rounded-md bg-slate-950/90 px-1.5 py-1 text-center text-[10.5px] font-bold text-slate-300 whitespace-nowrap">
               {chB.remainingText}

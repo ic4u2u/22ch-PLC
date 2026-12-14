@@ -13,6 +13,7 @@ import * as THREE from "three";
 import {
   BubbleSpeedMode,
   ChannelData,
+  CylinderDisplayTone,
   DepletionAlarmMode,
   getCylinderDisplayState,
   getGasPhysicsMeta,
@@ -29,6 +30,9 @@ interface CylinderInstance {
   isFault: boolean;
   isWarn: boolean;
   isEmptyStandby: boolean;
+  /** 단독(소진경보 단독) 모드: 밸브 정보 없이 압력·운영상태 톤으로만 표시 */
+  standalone: boolean;
+  tone: CylinderDisplayTone;
 }
 
 interface SharedEngine {
@@ -305,6 +309,24 @@ const FALLBACK_BUBBLES = Array.from({ length: 10 }, (_, i) => ({
   radius: 2.2 + (i % 3) * 1.1,
 }));
 
+/** 단독 모드 상태 톤 → 실린더/링 색 (압력·운영상태 기준) */
+function toneCylinderColors(tone: CylinderDisplayTone, gasColor: string) {
+  switch (tone) {
+    case "UNUSED":
+    case "WAITING":
+      return { fill: "#475569", emissive: "#1e293b", ring: "#334155", glow: 0.15 };
+    case "MAINTENANCE":
+    case "FAULT":
+      return { fill: "#c084fc", emissive: "#9333ea", ring: "#a855f7", glow: 0.9 };
+    case "REPLACE":
+      return { fill: "#fb7185", emissive: "#be123c", ring: "#f43f5e", glow: 0.7 };
+    case "WARN":
+      return { fill: "#fbbf24", emissive: "#d97706", ring: "#f59e0b", glow: 0.85 };
+    default:
+      return { fill: gasColor, emissive: gasColor, ring: gasColor, glow: 0.7 };
+  }
+}
+
 function draw2DFallbackCylinder(
   ctx: CanvasRenderingContext2D,
   inst: CylinderInstance,
@@ -319,7 +341,10 @@ function draw2DFallbackCylinder(
   const bodyH = bodyBottom - bodyTop;
   const pctRatio = Math.max(0.05, Math.min(1, inst.pct / 100));
 
-  const fillColor = inst.isFault
+  const solo = toneCylinderColors(inst.tone, inst.gasColor);
+  const fillColor = inst.standalone
+    ? solo.fill
+    : inst.isFault
     ? "#c084fc"
     : !inst.isOpen
     ? inst.isEmptyStandby
@@ -331,7 +356,9 @@ function draw2DFallbackCylinder(
     ? "#fbbf24"
     : inst.gasColor;
 
-  const ringColor = inst.isFault
+  const ringColor = inst.standalone
+    ? solo.ring
+    : inst.isFault
     ? "#a855f7"
     : !inst.isOpen
     ? inst.isEmptyStandby
@@ -657,7 +684,16 @@ function renderTick() {
       fillMesh.scale.y = pctRatio;
       fillMesh.position.y = 0.18 + (1.7 * pctRatio) / 2;
 
-      if (inst.isFault) {
+      if (inst.standalone) {
+        // 단독 모드: 밸브 정보 없이 압력·운영상태 톤으로 색을 정한다
+        const solo = toneCylinderColors(inst.tone, inst.gasColor);
+        fillMat.color.set(solo.fill);
+        fillMat.emissive.set(solo.emissive);
+        fillMat.emissiveIntensity = solo.glow;
+        ringMat.color.set(solo.ring);
+        ringMat.emissive.set(solo.ring);
+        ringMat.emissiveIntensity = inst.tone === "UNUSED" || inst.tone === "WAITING" ? 0.1 : 1.0;
+      } else if (inst.isFault) {
         fillMat.color.set("#c084fc");
         fillMat.emissive.set("#9333ea");
         fillMat.emissiveIntensity = 0.8 + 0.4 * Math.sin(t * 6);
@@ -798,6 +834,8 @@ export default function ThreeCylinderCanvas({
       isFault: ch.status === "SENSOR_FAULT",
       isWarn: ch.status === "WARN",
       isEmptyStandby: display.tone === "REPLACE",
+      standalone: depletionAlarmMode === "STANDALONE",
+      tone: display.tone,
     };
 
     if (!eng) {
