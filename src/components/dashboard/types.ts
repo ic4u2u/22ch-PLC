@@ -34,7 +34,7 @@ export function getOperationStatusOptionLabel(status: CylinderOperationStatus): 
 const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-07";
 
 export const APP_UPDATE_STAMP =
-  `v2.16 · 업데이트: ${BUILD_DATE_STAMP} (점검중·미사용 실린더 배관·게이지 차단표시 · 가상데이터 OFF/PLC 두절 시 실측대기 통일 · 패킷덤프 KST)`;
+  `v2.17 · 업데이트: ${BUILD_DATE_STAMP} (3D 자동 복구: 일시적 빈 화면·GPU 컨텍스트 손실 시 2D로 떨어지지 않고 3D 복귀 · 깜박임 방지 / 공급차단 표기 정리 및 단독모드 오표시 수정)`;
 
 export type FacilityZone = "CABINET" | "AUTO_CHANGE";
 
