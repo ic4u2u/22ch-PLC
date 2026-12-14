@@ -19,6 +19,7 @@ import {
   getCylinderDisplayState,
   getDisplayGasName,
   getGasPhysicsMeta,
+  getPressurePercent,
   getUiText,
   getUnitLabel,
 } from "./types";
@@ -57,10 +58,11 @@ export default function CylinderPairCard({
   const isCabinet = meta.zone === "CABINET";
 
   const physA = getGasPhysicsMeta(chA.gasCode, chA.pressureBar, chA.maxBar);
-  const physB = getGasPhysicsMeta(chB.gasCode, chB.pressureBar, chB.maxBar);
 
-  const pctA = physA.realMassPct;
-  const pctB = physB.realMassPct;
+  // 잔량 %·게이지 바늘은 상단 공급압력 %와 같은 단순 압력비(getPressurePercent) 기준
+  //  · 실측 미수신(가상데이터 OFF·모의 PLC 차단)은 0%
+  const pctA = chA.pressureUnavailable ? 0 : getPressurePercent(chA.pressureBar, chA.maxBar);
+  const pctB = chB.pressureUnavailable ? 0 : getPressurePercent(chB.pressureBar, chB.maxBar);
 
   // 아날로그 게이지 바늘 각도 (-120도 ~ +120도)
   const angleA = -120 + (pctA / 100) * 240;
@@ -582,7 +584,7 @@ export default function CylinderPairCard({
       {/* 3. 하단 논문/SCADA 기술 상태 바: 열역학 Z-Factor 물리 보정 + SEMI S2 퍼지/기밀감시 + 과유량(ESD) 인터록 */}
       <div className="mt-2 flex flex-wrap items-center justify-between gap-1 rounded-xl border border-slate-800/80 bg-slate-950/80 px-2.5 py-1.5 text-[10px] text-slate-400">
         <span className="font-mono text-cyan-300 font-semibold">
-          🔬 {physA.physicsLabel} · 실잔량 A:{pctA}% / B:{pctB}%
+          🔬 {physA.physicsLabel} · 잔량(압력비) A:{pctA}% / B:{pctB}%
         </span>
         <span className="font-mono text-emerald-300 font-semibold">
           🛡️ 대기통 기밀: 0.00b/h (정상) · ESD 과유량보호 작동중

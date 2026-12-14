@@ -23,6 +23,7 @@ import {
   getCylinderOperationStatus,
   getDisplayGasName,
   getGasPhysicsMeta,
+  getPressurePercent,
   getUiText,
   getUnitLabel,
   isChannelDepleted,
@@ -45,7 +46,8 @@ interface CardCommonProps {
 
 function getStandaloneCylinderVisual(ch: ChannelData) {
   const phys = getGasPhysicsMeta(ch.gasCode, ch.pressureBar, ch.maxBar);
-  const pct = ch.pressureUnavailable ? 0 : phys.realMassPct;
+  // 잔량 %는 상단 공급압력 %와 같은 단순 압력비(getPressurePercent) 기준
+  const pct = ch.pressureUnavailable ? 0 : getPressurePercent(ch.pressureBar, ch.maxBar);
   const display = getCylinderDisplayState(ch, "STANDALONE");
   const base = {
     pct,
@@ -77,7 +79,8 @@ function getCylinderVisual(ch: ChannelData) {
   if (mode === "STANDALONE") return getStandaloneCylinderVisual(ch);
 
   const phys = getGasPhysicsMeta(ch.gasCode, ch.pressureBar, ch.maxBar);
-  const pct = phys.realMassPct;
+  // 잔량 %는 상단 공급압력 %와 같은 단순 압력비(getPressurePercent) 기준
+  const pct = ch.pressureUnavailable ? 0 : getPressurePercent(ch.pressureBar, ch.maxBar);
 
   // 압력값이 없는 상태(모의 PLC 수신 차단 · 가상데이터 OFF 등) → 회색 '실측대기' 표시
   if (ch.pressureUnavailable) {

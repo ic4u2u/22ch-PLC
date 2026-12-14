@@ -17,7 +17,7 @@ import {
   formatChannelCode,
   formatChannelPressure,
   formatPressureByUnit,
-  getGasPhysicsMeta,
+  getPressurePercent,
   getUnitLabel,
 } from "./types";
 
@@ -124,10 +124,11 @@ export default function FloorplanTab({
 
     const renderSingleCylinderPin = (ch: ChannelData) => {
       const isOpen = ch.valveState === 0;
-      const phys = getGasPhysicsMeta(ch.gasCode, ch.pressureBar, ch.maxBar);
       const isFault = ch.status === "SENSOR_FAULT";
       const isDanger = ch.status === "DANGER";
       const isWarn = ch.status === "WARN";
+      // 잔량 %·게이지 바는 상단 공급압력 %와 같은 단순 압력비(getPressurePercent) 기준
+      const pct = ch.pressureUnavailable ? 0 : getPressurePercent(ch.pressureBar, ch.maxBar);
 
       let boxClass = isOpen
         ? "border-emerald-400 bg-gradient-to-b from-emerald-950/90 to-slate-950 text-white shadow-[0_0_18px_rgba(16,185,129,0.45)] ring-2 ring-emerald-400/80"
@@ -184,7 +185,7 @@ export default function FloorplanTab({
                 isOpen ? "text-emerald-300" : "text-slate-500"
               }`}
             >
-              {phys.realMassPct}%
+              {pct}%
             </span>
             {isFault ? (
               <span className="text-sm font-black text-purple-300 whitespace-nowrap">센서점검</span>
@@ -216,7 +217,7 @@ export default function FloorplanTab({
                   ? "bg-gradient-to-r from-emerald-400 to-cyan-300 animate-pulse"
                   : "bg-slate-600"
               }`}
-              style={{ width: `${phys.realMassPct}%` }}
+              style={{ width: `${pct}%` }}
             />
           </div>
         </div>

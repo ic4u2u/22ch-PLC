@@ -34,7 +34,7 @@ export function getOperationStatusOptionLabel(status: CylinderOperationStatus): 
 const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-07";
 
 export const APP_UPDATE_STAMP =
-  `v2.18 · 업데이트: ${BUILD_DATE_STAMP} (소진경보 단독 모드: 22뱅크 압력값만 참조 — PLC 소진경보·밸브 open/close 무시, A/B 상태를 정상/주의/교체필요/점검중/미사용으로 표시 · 단독 모드 공급중/대기중·공급차단 표시 제거)`;
+  `v2.19 · 업데이트: ${BUILD_DATE_STAMP} (실린더 잔량 %를 상단 공급압력 %와 같은 단순 압력비로 통일 — 아세틸렌 최대압력 130bar에서 공급압력 17%·A실린더 9%로 엇갈리던 문제 수정 · 아세틸렌 Z보정 폭주 방지)`;
 
 export type FacilityZone = "CABINET" | "AUTO_CHANGE";
 
@@ -480,7 +480,21 @@ export function getBankFacilityMeta(bankNumber: number) {
 }
 
 /**
+ * 압력 백분율(%) — 상단 '공급압력'과 실린더 잔량 표시가 함께 쓰는 단일 기준
+ *  · 단순 압력비: (현재압력 / 최대압력) × 100, 0~100 정수
+ *  · 최대압력이 0/음수/NaN이면 기존과 같이 150bar 기준으로 계산하고,
+ *    음수 압력(단선·미연결 raw)은 0%로 눌러 표시합니다.
+ *  · 실린더 그래픽·게이지 바늘·% 배지도 모두 이 함수를 써야 상단 공급압력 %와 일치합니다.
+ */
+export function getPressurePercent(pressureBar: number, maxBar = 150.0): number {
+  const safeBar = Math.max(0, Number(pressureBar || 0));
+  const safeMax = Number(maxBar) > 0 ? Number(maxBar) : 150.0;
+  return Math.round(Math.max(0, Math.min(100, (safeBar / safeMax) * 100)));
+}
+
+/**
  * 10번 스펙: FND 4단위 원클릭 변환기 (0: PSI, 1: Bar, 2: MPa, 3: %)
+ *  · % 단위는 실린더 잔량 표시와 같은 getPressurePercent()를 사용합니다(반올림 규칙 통일).
  */
 export function formatPressureByUnit(
   barValue: number,
@@ -497,8 +511,7 @@ export function formatPressureByUnit(
   if (unit === 2) {
     return (safeBar * 0.1).toFixed(2);
   }
-  const pct = Math.max(0, Math.min(100, (safeBar / (maxBar || 150)) * 100));
-  return pct.toFixed(0);
+  return String(getPressurePercent(safeBar, maxBar));
 }
 
 /**
@@ -533,6 +546,10 @@ export function getUnitLabel(unit: PressureUnit): string {
  *  - 메탄(CH4): 150bar에서 Z ≈ 0.82 (과압축 기체 -> 실제 질량 잔량은 단순 압력비보다 높음)
  *  - 수소(H2)·헬륨(He): 150bar에서 Z ≈ 1.09 (비압축성 반발 -> 초반 압력 하강이 빠름)
  *  - 아세틸렌(C2H2): 다공성 물질 내 아세톤 용해 충전 (만충 25.0 bar, 절체 SV 2.5 bar)
+ *
+ * ※ 화면의 실린더 잔량 %·게이지·% 배지는 이 함수의 realMassPct가 아니라
+ *    상단 '공급압력 %'와 동일한 getPressurePercent()(단순 압력비)를 사용합니다.
+ *    이 함수의 realMassPct(질량실잔량)는 상세 모달(SystemModals)의 '질량실잔량' 표시에만 씁니다.
  */
 export function getGasPhysicsMeta(gasCode: string, pressureBar: number, maxBar = 150.0) {
   const p = Math.max(0, Number(pressureBar || 0));
@@ -545,8 +562,10 @@ export function getGasPhysicsMeta(gasCode: string, pressureBar: number, maxBar =
 
   if (code.includes("C2H2")) {
     // 아세톤 용해 아세틸렌 (25bar 만충 기준)
-    zAtP = 1 - 0.004 * p;
-    zAtMax = 1 - 0.004 * pMax;
+    //  · 만충 기준을 넘는 압력(예: 최대압력 130bar 설정)에서 Z가 0.9 아래로 폭주해
+    //    질량비가 0 나누기/NaN이 되지 않도록 25bar에서 클램프합니다.
+    zAtP = Math.max(0.85, 1 - 0.004 * Math.min(p, 25));
+    zAtMax = Math.max(0.85, 1 - 0.004 * Math.min(pMax, 25));
     physicsLabel = "아세톤 용해충전 (Max 25b · Z보정)";
   } else if (code.includes("CH4")) {
     // 메탄: 150bar에서 Z ≈ 0.82
@@ -565,8 +584,12 @@ export function getGasPhysicsMeta(gasCode: string, pressureBar: number, maxBar =
   }
 
   // 실제 질량 비율 m/m_max = (P / Z(P)) / (P_max / Z(P_max))
-  const realMassRatio = (p / zAtP) / (pMax / zAtMax);
-  const realMassPct = Math.max(0, Math.min(100, Math.round(realMassRatio * 100)));
+  const denominator = pMax / zAtMax;
+  const realMassRatio =
+    p <= 0 || !Number.isFinite(denominator) || denominator <= 0 ? 0 : (p / zAtP) / denominator;
+  const realMassPct = Number.isFinite(realMassRatio)
+    ? Math.max(0, Math.min(100, Math.round(realMassRatio * 100)))
+    : 0;
 
   return {
     realMassPct,

@@ -16,7 +16,7 @@ import {
   CylinderDisplayTone,
   DepletionAlarmMode,
   getCylinderDisplayState,
-  getGasPhysicsMeta,
+  getPressurePercent,
 } from "./types";
 import { GuardDirective, WebGLViewGuard, isCanvasBlank } from "./webglGuard";
 
@@ -814,8 +814,8 @@ export default function ThreeCylinderCanvas({
   badgeClassName = "px-1.5 py-0.5 text-[clamp(0.68rem,0.8vw,1.35rem)]",
 }: ThreeCylinderCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const phys = getGasPhysicsMeta(ch.gasCode, ch.pressureBar, ch.maxBar);
-  const pct = phys.realMassPct;
+  // 잔량 %는 상단 공급압력 %와 같은 단순 압력비(getPressurePercent) 기준
+  const pct = ch.pressureUnavailable ? 0 : getPressurePercent(ch.pressureBar, ch.maxBar);
 
   useEffect(() => {
     const canvas = canvasRef.current;

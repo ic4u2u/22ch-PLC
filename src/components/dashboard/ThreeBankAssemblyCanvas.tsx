@@ -18,7 +18,7 @@ import {
   DepletionAlarmMode,
   getCylinderDisplayState,
   getCylinderOperationStatus,
-  getGasPhysicsMeta,
+  getPressurePercent,
 } from "./types";
 import { GuardDirective, WebGLViewGuard, isCanvasBlank } from "./webglGuard";
 
@@ -1906,9 +1906,6 @@ export default function ThreeBankAssemblyCanvas({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const idRef = useRef<number>(instanceSeq++);
 
-  const metaA = getGasPhysicsMeta(chA.gasCode, chA.pressureBar, chA.maxBar);
-  const metaB = getGasPhysicsMeta(chB.gasCode, chB.pressureBar, chB.maxBar);
-
   // 소진경보(단독) 운영 상태: 정상운영 / 점검중 / 사용안함
   const opA = getCylinderOperationStatus(chA, depletionAlarmMode);
   const opB = getCylinderOperationStatus(chB, depletionAlarmMode);
@@ -1924,16 +1921,10 @@ export default function ThreeBankAssemblyCanvas({
   const aTone = displayA.tone;
   const bTone = displayB.tone;
 
-  const pctA = aUnavailable
-    ? 0
-    : chA.status === "SENSOR_FAULT"
-      ? 100
-      : Math.max(0, Math.min(100, metaA.realMassPct));
-  const pctB = bUnavailable
-    ? 0
-    : chB.status === "SENSOR_FAULT"
-      ? 100
-      : Math.max(0, Math.min(100, metaB.realMassPct));
+  // 잔량 %·게이지 바늘·% 배지는 상단 공급압력 %와 같은 단순 압력비(getPressurePercent)를 써서 항상 일치시킴
+  //  · 실측 미수신 → 0 / 그 외 압력이 없거나 단선(raw 음수)이면 0%
+  const pctA = aUnavailable ? 0 : getPressurePercent(chA.pressureBar, chA.maxBar);
+  const pctB = bUnavailable ? 0 : getPressurePercent(chB.pressureBar, chB.maxBar);
 
   // 점검중·미사용·실측대기 실린더는 밸브가 열려 있어도 공급중으로 취급하지 않음
   //  · 단독 모드에서는 밸브 정보를 쓰지 않으므로 항상 false → 유체 흐름·밸브 회전 없음

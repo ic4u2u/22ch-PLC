@@ -20,8 +20,8 @@ import {
   getCylinderDisplayState,
   getCylinderOperationStatus,
   getDisplayGasName,
-  getGasPhysicsMeta,
   getOperationStatusLabel,
+  getPressurePercent,
   getUnitLabel,
 } from "./types";
 import { BankPairItem } from "./GasFilterBar";
@@ -72,11 +72,14 @@ function getCylinderFillStyle(
   depletionAlarmMode: DepletionAlarmMode = "STANDALONE",
   forceUnavailable = false
 ) {
-  const phys = getGasPhysicsMeta(ch.gasCode, ch.pressureBar, ch.maxBar);
   const display = getCylinderDisplayState(ch, depletionAlarmMode, {
     unavailable: forceUnavailable,
   });
-  const pct = display.unavailable ? 0 : phys.realMassPct;
+  // 잔량 %는 상단 공급압력 %와 같은 단순 압력비(getPressurePercent)를 씁니다 — 두 수치가 항상 일치
+  const pct =
+    display.unavailable || ch.pressureUnavailable
+      ? 0
+      : getPressurePercent(ch.pressureBar, ch.maxBar);
 
   switch (display.tone) {
     case "UNUSED":
