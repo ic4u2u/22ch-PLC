@@ -425,7 +425,7 @@ function buildCylinderRig(scene: THREE.Scene, xOffset: number): CylinderRig {
     particleOffsets.push({
       x: Math.cos(angle) * radius,
       z: Math.sin(angle) * radius,
-      speed: 0.75 + (i % 3) * 0.35,
+      speed: 0.22 + (i % 3) * 0.08,
       phase: i / 6,
     });
     group.add(p);
@@ -1461,7 +1461,7 @@ function draw2DFallback(
 
     // 상승 기포는 공급중(밸브 OPEN)일 때만 — 단독 모드에서는 밸브 정보를 쓰지 않으므로 표시 안 함
     if (open && opStatus === "NORMAL") {
-      const p = (animTime * 0.8) % 1;
+      const p = (animTime * 0.25) % 1;
       ctx.beginPath();
       ctx.arc(cx, bottomPx - 10 - p * (bottomPx - topPx - 20), 3.2, 0, Math.PI * 2);
       ctx.fillStyle = "#ffffff";
@@ -1990,9 +1990,9 @@ function renderTick() {
       }
 
       // 유체 펄스는 PLC연동 모드의 실제 공급중(밸브 OPEN)에서만 흘립니다.
-      updateFlowBeads(flowBeadsA, curveA, aSupply, "#6ee7b7", e.animTime, 0.85);
-      updateFlowBeads(flowBeadsB, curveB, bSupply, "#6ee7b7", e.animTime, 0.85);
-      updateFlowBeads(flowBeadsOut, curveOut, anySupply, "#7dd3fc", e.animTime, 1.15);
+      updateFlowBeads(flowBeadsA, curveA, aSupply, "#6ee7b7", e.animTime, 0.32);
+      updateFlowBeads(flowBeadsB, curveB, bSupply, "#6ee7b7", e.animTime, 0.32);
+      updateFlowBeads(flowBeadsOut, curveOut, anySupply, "#7dd3fc", e.animTime, 0.42);
 
       renderer.render(scene, camera);
 

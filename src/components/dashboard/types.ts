@@ -34,7 +34,7 @@ export function getOperationStatusOptionLabel(status: CylinderOperationStatus): 
 const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-15 08:20";
 
 export const APP_UPDATE_STAMP =
-  `v2.20 · 업데이트: ${BUILD_DATE_STAMP} (3D 워치독 복귀 재시도 10초→5초 단축(5→10→20→30초) · 메뉴 복귀 시 즉시 3D 복귀 · 3D↔2D 전환 로그 기록 __acsc3dBank.logs())`;
+  `v2.20 · 업데이트: ${BUILD_DATE_STAMP} (3D 워치독 복귀 재시도 5초부터(5→10→20→30초) · 메뉴 복귀 시 즉시 3D 복귀 · 3D↔2D 전환 로그 __acsc3dBank.logs() · 실린더 기포·배관 유체 흐름 1/3로 완화)`;
 
 export type FacilityZone = "CABINET" | "AUTO_CHANGE";
 
