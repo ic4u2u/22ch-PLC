@@ -7,6 +7,7 @@
  *  - 실린더 A/B 밸브 ↔ 레귤레이터 ↔ 상단 공정 출구를 잇는 3D 스테인리스 배관(TubeGeometry)
  *  - 실제 공급중인 쪽(A 또는 B)의 배관·출구를 따라 흐르는 가스 유체 펄스 애니메이션
  *  - 47L 고압가스 실린더 A/B (잔량 코어 + 상승 기포 + 회전 밸브 + 2D 고시인성 %/A·B 오버레이)
+ *  - 3D → 2D 폴백 / 2D → 3D 복귀 전환을 콘솔·localStorage·감사로그에 기록(현장 진단용)
  */
 
 import React, { useEffect, useRef } from "react";
@@ -20,7 +21,7 @@ import {
   getCylinderOperationStatus,
   getPressurePercent,
 } from "./types";
-import { GuardDirective, WebGLViewGuard, isCanvasBlank } from "./webglGuard";
+import { FallbackReason, GuardDirective, TransitionEvent, WebGLViewGuard, isCanvasBlank } from "./webglGuard";
 
 interface BankAssemblyInstance {
   id: number;
@@ -124,8 +125,8 @@ let instanceSeq = 1;
 
 // ── 3D 자동 복구 판정기 · 렌더 루프 상태 ─────────────────────────────────────
 // 일시적인 빈 화면·컨텍스트 손실을 곧바로 2D 폴백으로 확정하지 않고,
-// 연속 확인 → 3D 재생성 → 그래도 안 되면 2D 폴백(주기적 3D 복귀 재시도) 순서로 처리합니다.
-const guard = new WebGLViewGuard();
+// 연속 확인 → 3D 재생성 → 그래도 안 되면 2D 폴백(5초→10초→20초→30초 간격으로 3D 복귀 재시도) 순서로 처리합니다.
+const guard = new WebGLViewGuard({ onTransition: recordTransitionLog });
 let rafId: number | null = null;
 let scratchCanvas: HTMLCanvasElement | null = null;
 let scratchCtx: CanvasRenderingContext2D | null = null;
@@ -134,6 +135,142 @@ let previewCtx: CanvasRenderingContext2D | null = null;
 let visibilityHooked = false;
 let buildFailures = 0; // 3D 렌더러 생성 실패 누적(현장 진단용)
 let debugExposed = false; // 현장 진단용 window.__acsc3dBank 노출 여부
+
+// ── 3D ↔ 2D 전환 로그 (현장 진단용) ──────────────────────────────────────────
+// 전환이 일어날 때마다 ① 콘솔 ② localStorage(최근 100건) ③ 감사로그 서버(있으면)에 남깁니다.
+const TRANSITION_LOG_KEY = "acsc_3d_watchdog_logs";
+const TRANSITION_LOG_LIMIT = 100;
+
+interface TransitionLogEntry {
+  /** 기록 시각 (KST "YYYY-MM-DD HH:mm:ss") */
+  ts: string;
+  /** 전환 방향 (3d->2d | 2d->3d) */
+  direction: string;
+  /** 사유 코드 (init_failed | context_lost | blank_frames) */
+  reason: string;
+  /** 사유 한글 설명 */
+  reasonText: string;
+  /** 2D → 3D 복귀 소요 시간 (ms, 3d->2d 는 0) */
+  durationMs: number;
+  /** 복귀 전까지 실패한 3D 재시도 횟수 */
+  retryCount: number;
+}
+
+const REASON_TEXT: Record<FallbackReason, string> = {
+  init_failed: "WebGL 초기화 실패",
+  context_lost: "WebGL 컨텍스트 손실",
+  blank_frames: "렌더 프레임 공백(빈 화면)",
+};
+
+let transitionLogs: TransitionLogEntry[] = [];
+let transitionLogLoaded = false;
+
+/** KST 기준 "YYYY-MM-DD HH:mm:ss" 시각 문자열 */
+function kstTimeStamp(ms: number): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Seoul",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(ms));
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "00";
+  return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}:${get("second")}`;
+}
+
+/** localStorage 에 저장된 전환 로그를 한 번만 읽어온다 */
+function loadTransitionLogs(): TransitionLogEntry[] {
+  if (transitionLogLoaded) return transitionLogs;
+  transitionLogLoaded = true;
+  if (typeof window === "undefined") return transitionLogs;
+  try {
+    const raw = window.localStorage.getItem(TRANSITION_LOG_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (Array.isArray(parsed)) {
+      transitionLogs = parsed.filter((e) => e && typeof e === "object").slice(-TRANSITION_LOG_LIMIT);
+    }
+  } catch {
+    // 저장된 로그를 읽지 못하면 빈 목록으로 새로 시작 (3D 표시에는 영향 없음)
+  }
+  return transitionLogs;
+}
+
+function persistTransitionLogs(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(TRANSITION_LOG_KEY, JSON.stringify(transitionLogs));
+  } catch {
+    // 저장 공간 부족·사생활 보호 모드 등 저장 실패는 무시 (콘솔·서버 기록은 유지)
+  }
+}
+
+/**
+ * 전환 로그를 서버 감사로그(POST /api/audit)로도 보낸다.
+ *  · 현장 미니PC(브릿지 서버 4000)에서만 의미가 있으므로 http 로 열린 화면에서만 전송한다.
+ *  · Vercel(https)·오프라인·서버 미기동 환경에서는 조용히 실패한다(화면 동작에 영향 없음).
+ */
+function postTransitionAudit(entry: TransitionLogEntry): void {
+  if (typeof window === "undefined") return;
+  if (window.location.protocol !== "http:") return;
+  const detail =
+    entry.direction === "3d->2d"
+      ? `3D→2D 폴백 · 사유=${entry.reason}(${entry.reasonText}) · ${entry.ts}`
+      : `2D→3D 복귀 · ${(entry.durationMs / 1000).toFixed(1)}초 소요 · 재시도 ${entry.retryCount}회 · ${entry.ts}`;
+  try {
+    void fetch(`http://${window.location.hostname}:4000/api/audit`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        actor: "3D-WATCHDOG",
+        action_type: entry.direction === "3d->2d" ? "3D_FALLBACK" : "3D_RECOVER",
+        target: "BANK-01~11",
+        detail,
+      }),
+    }).catch(() => {
+      // 서버 미기동(Vercel·오프라인) — 조용히 무시
+    });
+  } catch {
+    // fetch 자체가 막힌 환경도 조용히 무시
+  }
+}
+
+/** 판정기의 전환 콜백 — 콘솔·localStorage·감사로그에 남긴다 */
+function recordTransitionLog(event: TransitionEvent): void {
+  const entry: TransitionLogEntry = {
+    ts: kstTimeStamp(Date.now()),
+    direction: event.direction,
+    reason: event.reason,
+    reasonText: REASON_TEXT[event.reason] ?? event.reason,
+    durationMs: Math.round(event.durationMs),
+    retryCount: event.retryCount,
+  };
+
+  loadTransitionLogs();
+  transitionLogs.push(entry);
+  if (transitionLogs.length > TRANSITION_LOG_LIMIT) {
+    transitionLogs = transitionLogs.slice(-TRANSITION_LOG_LIMIT);
+  }
+  persistTransitionLogs();
+
+  try {
+    if (entry.direction === "3d->2d") {
+      console.info(
+        `[3D-Watchdog] ${entry.ts} 3D → 2D 폴백 · 사유=${entry.reason}(${entry.reasonText})`
+      );
+    } else {
+      console.info(
+        `[3D-Watchdog] ${entry.ts} 2D → 3D 복귀 · ${(entry.durationMs / 1000).toFixed(1)}초 · 재시도 ${entry.retryCount}회`
+      );
+    }
+  } catch {
+    // 콘솔 출력 실패는 무시
+  }
+
+  postTransitionAudit(entry);
+}
 
 function create2DFallbackEngine(): SharedAssemblyEngine {
   return {
@@ -742,7 +879,7 @@ function getOrCreateSharedEngine(): SharedAssemblyEngine | null {
   if (built) {
     engine = built;
   } else {
-    // WebGL 자체를 만들 수 없는 환경 — 2D로 즉시 표시하고 10초 뒤 3D 재시도를 시작
+    // WebGL 자체를 만들 수 없는 환경 — 2D로 즉시 표시하고 5초 뒤 3D 재시도를 시작
     engine = create2DFallbackEngine();
     guard.startInFallback(performance.now());
   }
@@ -1527,6 +1664,17 @@ function exposeDebugHandle() {
       }
       return guard.snapshot();
     },
+    /** 3D ↔ 2D 전환 로그 (최신순 · localStorage 최근 100건) — 콘솔에서 __acsc3dBank.logs() */
+    logs: () => loadTransitionLogs().slice().reverse(),
+    /** 저장된 전환 로그 비우기 */
+    clearLogs: () => {
+      loadTransitionLogs();
+      transitionLogs = [];
+      persistTransitionLogs();
+      return { ok: true, count: 0 };
+    },
+    /** 판정기 메모리 전환 이력 (최근 20건, 오래된 것 → 최신) */
+    transitions: () => guard.transitions().slice(-20),
   };
 }
 
@@ -1549,7 +1697,7 @@ function renderTick() {
   e.animTime += delta;
 
   try {
-    // 2D 폴백 상태 — 2D로 실시간 표시하면서 10초 간격으로 3D 복귀를 재시도
+    // 2D 폴백 상태 — 2D로 실시간 표시하면서 5초(→10·20·30초) 간격으로 3D 복귀를 재시도
     if (guard.mode === "2d") {
       drawFallbackBoards(e);
       if (guard.shouldRetry3D(now)) attempt3DRestore(now);
@@ -1942,6 +2090,8 @@ export default function ThreeBankAssemblyCanvas({
     if (!eng) return;
 
     const id = idRef.current;
+    // 메뉴 이동으로 화면이 없던 동안(0개) → 첫 화면이 다시 등록되는 시점을 감지
+    const prevSize = eng.instances.size;
     eng.instances.set(id, {
       id,
       canvas,
@@ -1966,6 +2116,11 @@ export default function ThreeBankAssemblyCanvas({
       bTone,
       standalone,
     });
+
+    // 메뉴를 나갔다가 돌아오면(0 → 1+) 이전 폴백 타이머를 기다리지 않고 즉시 3D 복귀를 시도한다
+    if (prevSize === 0 && eng.instances.size > 0 && guard.mode === "2d") {
+      guard.onWake(performance.now());
+    }
 
     startRenderLoop();
 

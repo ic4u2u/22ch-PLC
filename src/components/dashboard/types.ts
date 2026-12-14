@@ -31,10 +31,10 @@ export function getOperationStatusOptionLabel(status: CylinderOperationStatus): 
 
 // 상용 버전 정식 출시 전까지 화면 상단에 표시할 최신 버전 및 업데이트 일시 스탬프
 // next.config.mjs에서 실행/빌드 시점에 자동 주입되는 한국 시간(KST) 스탬프를 우선 사용합니다.
-const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-07";
+const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-15 08:20";
 
 export const APP_UPDATE_STAMP =
-  `v2.19 · 업데이트: ${BUILD_DATE_STAMP} (실린더 잔량 %를 상단 공급압력 %와 같은 단순 압력비로 통일 — 아세틸렌 최대압력 130bar에서 공급압력 17%·A실린더 9%로 엇갈리던 문제 수정 · 아세틸렌 Z보정 폭주 방지)`;
+  `v2.20 · 업데이트: ${BUILD_DATE_STAMP} (3D 워치독 복귀 재시도 10초→5초 단축(5→10→20→30초) · 메뉴 복귀 시 즉시 3D 복귀 · 3D↔2D 전환 로그 기록 __acsc3dBank.logs())`;
 
 export type FacilityZone = "CABINET" | "AUTO_CHANGE";
 

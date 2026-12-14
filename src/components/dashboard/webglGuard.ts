@@ -8,9 +8,11 @@
  *    컨텍스트를 잃었을 때, 1회 관측만으로 2D 폴백을 확정하지 않는다.
  *  · 연속 N회(기본 3회) 확인 후 3D 렌더러 재생성을 먼저 시도하고,
  *    재생성한 3D도 빈 화면이면 그때만 2D 폴백으로 내려간다.
- *  · 폴백 상태에서도 10초 → 20초 → 40초 → 60초 간격으로 3D 복귀를 계속 재시도해
+ *  · 폴백 상태에서도 5초 → 10초 → 20초 → 30초 간격으로 3D 복귀를 계속 재시도해
  *    GPU가 살아나면 자동으로 3D 화면으로 돌아온다.
  *  · 프레임이 2.5초 이상 끊긴 경우(절전 복귀·탭 복귀)는 이전 관측값을 신뢰하지 않고 초기화한다.
+ *  · 3D → 2D(사유: init_failed / context_lost / blank_frames)와 2D → 3D(복귀 소요 ms·재시도 횟수)
+ *    전환이 일어날 때마다 이력을 남기고 onTransition 콜백으로 알린다(화면 콘솔·localStorage·서버 기록용).
  *
  * DOM·Three.js에 의존하지 않는 순수 판정 로직이므로 단위 테스트로 검증한다
  * (tools/webgl-guard.test.mjs).
@@ -32,22 +34,47 @@ export interface WebGLGuardOptions {
   maxRebuildAttempts?: number;
   /** 컨텍스트 손실 감지 후 재생성까지 기다리는 시간 (기본 1200ms) */
   lostRebuildDelayMs?: number;
-  /** 폴백 상태에서 3D 복귀를 처음 재시도하는 간격 (기본 10000ms) */
+  /** 폴백 상태에서 3D 복귀를 처음 재시도하는 간격 (기본 5000ms) */
   recoverIntervalMs?: number;
-  /** 재시도 간격 상한 (기본 60000ms) */
+  /** 재시도 간격 상한 (기본 30000ms) */
   maxRecoverIntervalMs?: number;
   /** 이 시간 이상 프레임이 끊기면 절전·탭 복귀로 보고 판정을 초기화 (기본 2500ms) */
   wakeGapMs?: number;
+  /** 3D ↔ 2D 전환이 일어날 때마다 호출되는 콜백 (콘솔·localStorage·서버 기록용) */
+  onTransition?: (event: TransitionEvent) => void;
 }
 
-const DEFAULTS: Required<WebGLGuardOptions> = {
+/** 콜백을 뺀 나머지 옵션은 항상 값이 채워진다 */
+type ResolvedGuardOptions = Required<Omit<WebGLGuardOptions, "onTransition">>;
+
+const DEFAULTS: ResolvedGuardOptions = {
   blankConfirmChecks: 3,
   maxRebuildAttempts: 1,
   lostRebuildDelayMs: 1200,
-  recoverIntervalMs: 10000,
-  maxRecoverIntervalMs: 60000,
+  recoverIntervalMs: 5000,
+  maxRecoverIntervalMs: 30000,
   wakeGapMs: 2500,
 };
+
+/** 2D 폴백으로 내려간 사유 */
+export type FallbackReason = "init_failed" | "context_lost" | "blank_frames";
+
+/** 화면 모드 전환 방향 */
+export type TransitionDirection = "3d->2d" | "2d->3d";
+
+/** 3D ↔ 2D 전환 1건의 기록 */
+export interface TransitionEvent {
+  /** 전환 방향 (3d->2d 폴백 / 2d->3d 복귀) */
+  direction: TransitionDirection;
+  /** 전환 시각 (performance.now() 기준 ms) */
+  at: number;
+  /** 3d->2d 사유. 2d->3d 이면 폴백으로 내려간 사유를 그대로 담는다 */
+  reason: FallbackReason;
+  /** 2d->3d 복귀에 걸린 시간(ms). 3d->2d 이면 0 */
+  durationMs: number;
+  /** 이번 복귀 전까지 폴백 상태에서 실패한 3D 재시도 횟수 (3d->2d 이면 0) */
+  retryCount: number;
+}
 
 /** 한 프레임의 상태 관측값 */
 export interface FrameSample {
@@ -65,10 +92,16 @@ export interface GuardSnapshot {
   recoveries: number;
   retryCount: number;
   lastDirective: GuardDirective;
+  /** 2D 폴백으로 내려간 시각(3D 표시 중이면 null) */
+  fallbackSince: number | null;
+  /** 현재(또는 마지막) 폴백 사유 */
+  fallbackReason: FallbackReason | null;
+  /** 기록된 전환 건수 (최근 100건 유지) */
+  transitions: number;
 }
 
 export class WebGLViewGuard {
-  readonly options: Required<WebGLGuardOptions>;
+  readonly options: ResolvedGuardOptions;
 
   /** 현재 화면 표시 모드 (3d | 2d) */
   mode: WebGLViewMode = "3d";
@@ -82,13 +115,28 @@ export class WebGLViewGuard {
   recoveries = 0;
   lastDirective: GuardDirective = "draw";
 
+  /** 최근 전환 이력 (오래된 것 → 최신, 최대 100건) */
+  readonly transitionHistory: TransitionEvent[] = [];
+
   private lostAt: number | null = null;
   private retryCount = 0;
   private nextRetryAt = 0;
   private lastTickAt = 0;
+  private fallbackSince: number | null = null;
+  private fallbackReason: FallbackReason | null = null;
+  /** 이번 이상 상황의 사유 (폴백 진입 시 기록) */
+  private problemReason: FallbackReason = "blank_frames";
+  private readonly onTransition?: (event: TransitionEvent) => void;
 
   constructor(options: WebGLGuardOptions = {}) {
-    this.options = { ...DEFAULTS, ...options };
+    const { onTransition, ...rest } = options;
+    this.options = { ...DEFAULTS, ...rest };
+    this.onTransition = onTransition;
+  }
+
+  /** 기록된 전환 이력 사본 (현장 진단·콘솔 조회용) */
+  transitions(): TransitionEvent[] {
+    return this.transitionHistory.slice();
   }
 
   /** 프레임마다 호출. 절전·탭 복귀(긴 프레임 공백)를 감지하면 true */
@@ -110,14 +158,26 @@ export class WebGLViewGuard {
 
   /** WebGL 초기화 자체가 실패한 경우 등, 처음부터 2D로 표시해야 할 때 */
   startInFallback(now: number): void {
+    const was3D = this.mode !== "2d";
     this.mode = "2d";
     this.blankChecks = 0;
     this.lostAt = null;
     this.rebuildAttempts = 0;
     this.retryCount = 0;
+    this.fallbackSince = now;
+    this.fallbackReason = "init_failed";
     this.nextRetryAt = now + this.options.recoverIntervalMs;
     this.fallbacks += 1;
     this.lastDirective = "fallback";
+    if (was3D) {
+      this.emitTransition({
+        direction: "3d->2d",
+        at: now,
+        reason: "init_failed",
+        durationMs: 0,
+        retryCount: 0,
+      });
+    }
   }
 
   /** 프레임 관측값을 반영해 이번 프레임에 할 동작을 돌려준다 */
@@ -125,6 +185,7 @@ export class WebGLViewGuard {
     let directive: GuardDirective;
 
     if (sample.lost) {
+      this.problemReason = "context_lost";
       this.blankChecks = 0;
       if (this.lostAt === null) this.lostAt = now;
       if (this.mode === "2d") {
@@ -141,6 +202,7 @@ export class WebGLViewGuard {
       if (this.mode === "2d") {
         directive = "fallback";
       } else {
+        this.problemReason = "blank_frames";
         this.blankChecks += 1;
         directive =
           this.blankChecks >= this.options.blankConfirmChecks
@@ -149,7 +211,7 @@ export class WebGLViewGuard {
       }
     } else {
       // 정상 프레임 — 모든 카운터 초기화, 폴백 중이었다면 3D 복귀
-      directive = this.markHealthy();
+      directive = this.markHealthy(now);
     }
 
     this.lastDirective = directive;
@@ -164,7 +226,7 @@ export class WebGLViewGuard {
   /** 3D 재생성 시도 결과 (일반 경로) */
   onRebuildResult(now: number, ok: boolean): GuardDirective {
     if (ok) {
-      const directive = this.markHealthy();
+      const directive = this.markHealthy(now);
       this.lastDirective = directive;
       return directive;
     }
@@ -176,7 +238,7 @@ export class WebGLViewGuard {
   /** 3D 재생성 시도 결과 (폴백 상태에서의 주기적 재시도) */
   onRetryResult(now: number, ok: boolean): GuardDirective {
     if (ok) {
-      const directive = this.markHealthy();
+      const directive = this.markHealthy(now);
       this.lastDirective = directive;
       return directive;
     }
@@ -199,6 +261,9 @@ export class WebGLViewGuard {
       recoveries: this.recoveries,
       retryCount: this.retryCount,
       lastDirective: this.lastDirective,
+      fallbackSince: this.fallbackSince,
+      fallbackReason: this.fallbackReason,
+      transitions: this.transitionHistory.length,
     };
   }
 
@@ -212,26 +277,65 @@ export class WebGLViewGuard {
   }
 
   private enterFallback(now: number): GuardDirective {
+    const was3D = this.mode !== "2d";
+    const reason = this.problemReason;
     this.mode = "2d";
     this.blankChecks = 0;
     this.lostAt = null;
     this.rebuildAttempts = 0;
     this.retryCount = 0;
+    this.fallbackSince = now;
+    this.fallbackReason = reason;
     this.nextRetryAt = now + this.options.recoverIntervalMs;
     this.fallbacks += 1;
+    if (was3D) {
+      this.emitTransition({
+        direction: "3d->2d",
+        at: now,
+        reason,
+        durationMs: 0,
+        retryCount: 0,
+      });
+    }
     return "fallback";
   }
 
-  private markHealthy(): GuardDirective {
+  private markHealthy(now: number): GuardDirective {
     const wasFallback = this.mode === "2d";
+    const since = this.fallbackSince;
+    const reason = this.fallbackReason ?? this.problemReason;
+    const failedRetries = this.retryCount;
     this.mode = "3d";
     this.blankChecks = 0;
     this.lostAt = null;
     this.rebuildAttempts = 0;
     this.retryCount = 0;
     this.nextRetryAt = 0;
-    if (wasFallback) this.recoveries += 1;
+    this.fallbackSince = null;
+    if (wasFallback) {
+      this.recoveries += 1;
+      this.emitTransition({
+        direction: "2d->3d",
+        at: now,
+        reason,
+        durationMs: since === null ? 0 : Math.max(0, now - since),
+        retryCount: failedRetries,
+      });
+    }
     return "draw";
+  }
+
+  /** 전환 이력을 남기고 콜백으로 알린다 (콜백 예외는 판정에 영향을 주지 않는다) */
+  private emitTransition(event: TransitionEvent): void {
+    this.transitionHistory.push(event);
+    if (this.transitionHistory.length > 100) {
+      this.transitionHistory.splice(0, this.transitionHistory.length - 100);
+    }
+    try {
+      this.onTransition?.(event);
+    } catch {
+      // 기록 실패가 3D 복구 판정을 막지 않도록 무시
+    }
   }
 }
 

@@ -643,6 +643,27 @@ const server = http.createServer(async (req, res) => {
     return sendJson(200, { logs: rows });
   }
 
+  // 화면의 3D↔2D 전환 워치독 로그 수신 (브라우저 → 감사로그) — 앱 안 「로그」 탭에서 확인 가능
+  //  · 화면이 보내는 값은 action_type 화이트리스트로 제한하고 길이를 잘라 저장한다.
+  if (req.method === "POST" && pathname === "/api/audit") {
+    try {
+      const body = await readJsonBody(req);
+      const requested = String(body.action_type || "");
+      const actionType = ["3D_FALLBACK", "3D_RECOVER"].includes(requested)
+        ? requested
+        : "3D_WATCHDOG";
+      logAudit(
+        "3D-WATCHDOG",
+        actionType,
+        String(body.target || "BANK-01~11").slice(0, 40),
+        String(body.detail || "").slice(0, 300)
+      );
+      return sendJson(200, { ok: true });
+    } catch (err) {
+      return sendJson(400, { ok: false, message: err.message });
+    }
+  }
+
   if (req.method === "GET" && pathname === "/api/replacements") {
     const logs = db
       .prepare(
