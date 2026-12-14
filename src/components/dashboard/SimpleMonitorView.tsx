@@ -322,7 +322,10 @@ export default function SimpleMonitorView({
         !chB.plcEmptyAlarm
     );
     const isSupplyOff = Boolean(
-      diagnostics.plcConnected &&
+      // PLC연동 모드에서만 PLC 가스공급스위치 비트로 '공급차단' 표시
+      //  · 단독 모드에서는 PLC 비트와 무관하게 압력·밸브 상태 기준으로 판정한다
+      depletionAlarmMode === "PLC_LINKED" &&
+        diagnostics.plcConnected &&
         !chA.isExternalCabinet &&
         chA.supplySwitchOn === false
     );
@@ -379,7 +382,7 @@ export default function SimpleMonitorView({
         }
       : isSupplyOff
       ? {
-          label: "⏸️ 공급차단 (정상)",
+          label: "⏸️ 공급차단",
           cls: "border-sky-400/60 bg-gradient-to-b from-sky-500/25 to-slate-900/85 text-sky-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]",
         }
       : {
