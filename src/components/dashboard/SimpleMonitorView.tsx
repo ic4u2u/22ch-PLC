@@ -743,7 +743,9 @@ export default function SimpleMonitorView({
               }`}
             >
               {attentionChannels.length > 0
-                ? `교체·점검 ${attentionChannels.length}건 (클릭)`
+                ? depletionAlarmMode === "PLC_LINKED"
+                  ? `교체·점검 ${attentionChannels.length}건 (클릭)`
+                  : `교체·주의·점검 ${attentionChannels.length}건 (클릭)`
                 : isWaitingMeasure
                 ? "실측대기 (측정값 없음)"
                 : "전 뱅크 이상 없음"}
