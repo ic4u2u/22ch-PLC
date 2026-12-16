@@ -87,9 +87,8 @@ interface SharedAssemblyEngine {
   curveOut: THREE.CatmullRomCurve3 | null;
   instances: Map<number, BankAssemblyInstance>;
   frameCount: number;
-  clock: THREE.Clock;
   animTime: number;
-  lastElapsed: number;
+  lastTickMs: number;
   contextLost: boolean;
   contextLostAt: number;
 }
@@ -127,6 +126,11 @@ let instanceSeq = 1;
 // 일시적인 빈 화면·컨텍스트 손실을 곧바로 2D 폴백으로 확정하지 않고,
 // 연속 확인 → 3D 재생성 → 그래도 안 되면 2D 폴백(5초→10초→20초→30초 간격으로 3D 복귀 재시도) 순서로 처리합니다.
 const guard = new WebGLViewGuard({ onTransition: recordTransitionLog });
+const BLANK_PROBE_INTERVAL_MS = 1000; // 정상 운전 중 1초 1회만 GPU→CPU readback 검사 (장시간 GPU 부하 1/30 경감)
+const BLANK_CONFIRM_INTERVAL_MS = 250; // 블랭크 의심 중에는 빠르게 재확인
+let lastBlankProbeAt = 0;
+const tmpColA = new THREE.Color();
+const tmpColB = new THREE.Color();
 let rafId: number | null = null;
 let scratchCanvas: HTMLCanvasElement | null = null;
 let scratchCtx: CanvasRenderingContext2D | null = null;
@@ -298,9 +302,8 @@ function create2DFallbackEngine(): SharedAssemblyEngine {
     curveOut: null,
     instances: new Map(),
     frameCount: 0,
-    clock: new THREE.Clock(),
     animTime: 0,
-    lastElapsed: 0,
+    lastTickMs: 0,
     contextLost: false,
     contextLostAt: 0,
   };
@@ -860,9 +863,8 @@ function buildSharedEngine(): SharedAssemblyEngine | null {
       curveOut,
       instances: new Map(),
       frameCount: 0,
-      clock: new THREE.Clock(),
       animTime: 0,
-      lastElapsed: 0,
+      lastTickMs: 0,
       contextLost: false,
       contextLostAt: 0,
     };
@@ -875,7 +877,8 @@ function buildSharedEngine(): SharedAssemblyEngine | null {
     renderer.domElement.addEventListener("webglcontextrestored", () => {
       nextEngine.contextLost = false;
       nextEngine.contextLostAt = 0;
-      guard.blankChecks = 0;
+      lastBlankProbeAt = 0;
+      guard.onWake(performance.now());
     });
 
     return nextEngine;
@@ -1543,27 +1546,44 @@ function isWebGLLost(e: SharedAssemblyEngine): boolean {
   }
 }
 
-/** 기존 3D 렌더러·씬의 GPU 자원 정리 (재생성 시 컨텍스트 누수 방지) */
+/** 기존 3D 렌더러·씬의 GPU 자원 정리 (이미 손실된 컨텍스트에서의 GL 오류 및 중복 dispose 방지) */
 function disposeEngine3D(e: SharedAssemblyEngine | null) {
   if (!e) return;
+  let glLost = Boolean(e.contextLost);
   try {
-    e.scene?.traverse((obj) => {
-      const mesh = obj as THREE.Mesh;
-      mesh.geometry?.dispose?.();
-      const material = mesh.material as THREE.Material | THREE.Material[] | undefined;
-      if (Array.isArray(material)) material.forEach((m) => m.dispose?.());
-      else material?.dispose?.();
-    });
+    const gl = e.renderer?.getContext();
+    if (!gl || gl.isContextLost()) glLost = true;
   } catch {
-    // 씬 정리 실패는 무시 — 아래 컨텍스트 해제로 GPU 자원은 회수된다
+    glLost = true;
   }
-  try {
-    if (e.renderer) {
-      e.renderer.dispose();
-      e.renderer.forceContextLoss();
+  if (!glLost) {
+    try {
+      const geometries = new Set<THREE.BufferGeometry>();
+      const materials = new Set<THREE.Material>();
+      e.scene?.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.geometry) geometries.add(mesh.geometry);
+        const material = mesh.material as THREE.Material | THREE.Material[] | undefined;
+        if (Array.isArray(material)) {
+          material.forEach((m) => {
+            if (m) materials.add(m);
+          });
+        } else if (material) {
+          materials.add(material);
+        }
+      });
+      geometries.forEach((g) => g.dispose?.());
+      materials.forEach((m) => m.dispose?.());
+    } catch {
+      // 씬 정리 실패는 무시
     }
-  } catch {
-    // 이미 손실된 컨텍스트의 dispose 오류 무시
+    try {
+      // forceContextLoss()를 재생성 경로에서 호출하면 Chromium이 "페이지가 컨텍스트 손실을 유발함"으로
+      // 집계해 2분 차단을 걸 수 있으므로 renderer.dispose()만 호출한다.
+      e.renderer?.dispose();
+    } catch {
+      // 이미 손실된 컨텍스트의 dispose 오류 무시
+    }
   }
   e.renderer = null;
   e.scene = null;
@@ -1574,22 +1594,22 @@ function disposeEngine3D(e: SharedAssemblyEngine | null) {
 function rebuildSharedEngine(): SharedAssemblyEngine | null {
   const prev = engine;
   const savedInstances = prev?.instances ?? new Map<number, BankAssemblyInstance>();
+  const savedAnimTime = prev?.animTime ?? 0;
 
   disposeEngine3D(prev);
+  lastBlankProbeAt = 0;
 
-  let rebuilt = buildSharedEngine();
-  if (!rebuilt) {
-    // 컨텍스트를 막 해제한 직후에는 새 WebGL 생성이 한 번 실패할 수 있어 즉시 1회 재시도
-    rebuilt = buildSharedEngine();
-  }
+  const rebuilt = buildSharedEngine();
   if (!rebuilt) {
     buildFailures += 1;
     const fallback = create2DFallbackEngine();
     fallback.instances = savedInstances;
+    fallback.animTime = savedAnimTime;
     engine = fallback;
     return null;
   }
   rebuilt.instances = savedInstances;
+  rebuilt.animTime = savedAnimTime;
   engine = rebuilt;
   return rebuilt;
 }
@@ -1649,9 +1669,19 @@ function ensureVisibilityHook() {
   visibilityHooked = true;
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
+    lastBlankProbeAt = 0;
     guard.onWake(performance.now());
     startRenderLoop();
   });
+}
+
+function getDebugStatus() {
+  return {
+    ...guard.snapshot(),
+    instances: engine?.instances.size ?? 0,
+    hasRenderer: Boolean(engine?.renderer),
+    buildFailures,
+  };
 }
 
 /** 현장 미니PC에서 3D/2D 상태를 바로 확인할 수 있는 진단용 핸들 (읽기 전용 + 수동 복구 시험) */
@@ -1659,23 +1689,21 @@ function exposeDebugHandle() {
   if (debugExposed || typeof window === "undefined") return;
   debugExposed = true;
   (window as unknown as Record<string, unknown>).__acsc3dBank = {
-    status: () => ({
-      ...guard.snapshot(),
-      instances: engine?.instances.size ?? 0,
-      hasRenderer: Boolean(engine?.renderer),
-      buildFailures,
-    }),
+    status: () => getDebugStatus(),
     rebuild: () => {
       attempt3DRestore(performance.now());
-      return guard.snapshot();
+      return getDebugStatus();
     },
     loseContext: () => {
       try {
-        engine?.renderer?.forceContextLoss();
+        const gl = engine?.renderer?.getContext();
+        if (gl && !gl.isContextLost()) {
+          engine?.renderer?.forceContextLoss();
+        }
       } catch {
         // 컨텍스트 손실 시뮬레이션 실패는 무시
       }
-      return guard.snapshot();
+      return getDebugStatus();
     },
     /** 3D ↔ 2D 전환 로그 (최신순 · localStorage 최근 100건) — 콘솔에서 __acsc3dBank.logs() */
     logs: () => loadTransitionLogs().slice().reverse(),
@@ -1704,9 +1732,8 @@ function renderTick() {
   if (e.frameCount % 2 !== 0) return; // 30fps
   if (e.instances.size === 0) return;
 
-  const elapsed = e.clock.getElapsedTime();
-  const delta = Math.min(0.1, Math.max(0, elapsed - e.lastElapsed));
-  e.lastElapsed = elapsed;
+  const delta = e.lastTickMs === 0 ? 0 : Math.min(0.1, Math.max(0, (now - e.lastTickMs) / 1000));
+  e.lastTickMs = now;
   e.animTime += delta;
 
   try {
@@ -1773,7 +1800,9 @@ function renderTick() {
       return;
     }
 
-    // 한 프레임에 한 번만 빈 화면 검사를 한다 (모든 뱅크가 같은 WebGL 출력을 복사)
+    // 정상 운전 중에는 1초에 1회만 빈 화면 검사(GPU→CPU readback 1/30 경감), 의심 중에는 250ms 간격으로 재확인
+    const probeInterval = guard.blankChecks > 0 ? BLANK_CONFIRM_INTERVAL_MS : BLANK_PROBE_INTERVAL_MS;
+    const shouldProbeThisTick = now - lastBlankProbeAt >= probeInterval;
     let probed = false;
     const frameVerdict: { value: GuardDirective } = { value: "draw" };
 
@@ -1781,8 +1810,8 @@ function renderTick() {
       // 실린더 본채 색은 상태 톤으로 결정합니다.
       //  · 단독 모드: 정상=가스 기본색 / 주의=황색 / 교체필요=경고색 / 점검=보라 / 미사용·실측대기=회색 (압력 기준)
       //  · PLC연동: 공급중(정상)=가스색 / 공급중(주의)=황색 / 공급중(소진)·교체필요=경고색 / 대기중=가스색 / 점검=보라 …
-      const colA = new THREE.Color(toneColor(inst.aTone, inst.gasColor));
-      const colB = new THREE.Color(toneColor(inst.bTone, inst.gasColor));
+      const colA = tmpColA.set(toneColor(inst.aTone, inst.gasColor));
+      const colB = tmpColB.set(toneColor(inst.bTone, inst.gasColor));
 
       // 점검중·미사용·실측대기 실린더는 밸브가 열려 있어도 공급중으로 취급하지 않음
       const aInService = inst.opA === "NORMAL" && !inst.aUnavailable;
@@ -2012,29 +2041,35 @@ function renderTick() {
       const ctx = inst.canvas.getContext("2d");
       if (!ctx) return;
 
-      // WebGL 결과를 오프스크린 스크래치에 먼저 복사 → 빈(투명) 프레임인지 검사
-      //  · 복사본이 비어 있으면 화면을 지우지 않고 직전 프레임을 유지한다(깜박임 방지)
-      const sctx = ensureScratch(RENDER_W, RENDER_H);
-      if (!sctx) {
-        ctx.clearRect(0, 0, RENDER_W, RENDER_H);
-        ctx.drawImage(renderer.domElement, 0, 0);
-        drawOverlayHud(ctx, inst);
-        return;
-      }
-      sctx.clearRect(0, 0, RENDER_W, RENDER_H);
-      sctx.drawImage(renderer.domElement, 0, 0);
-
-      if (!probed) {
+      // 빈 화면 검사 주기이거나 직전 검사에서 블랭크 의심 중일 때만 오프스크린 readback 검사 수행
+      if (!probed && (shouldProbeThisTick || guard.blankChecks > 0)) {
         probed = true;
-        frameVerdict.value = guard.observe(now, {
-          blank: isCanvasBlank(scratchCanvas, ensurePreview()),
-          lost: false,
-        });
+        const sctx = ensureScratch(RENDER_W, RENDER_H);
+        if (sctx) {
+          sctx.clearRect(0, 0, RENDER_W, RENDER_H);
+          sctx.drawImage(renderer.domElement, 0, 0);
+          if (shouldProbeThisTick) {
+            lastBlankProbeAt = now;
+            frameVerdict.value = guard.observe(now, {
+              blank: isCanvasBlank(scratchCanvas, ensurePreview()),
+              lost: false,
+            });
+          } else {
+            // 직전 블랭크 의심 중 재확인 주기 전: 화면을 덮어쓰지 않고 유지
+            frameVerdict.value = "hold";
+          }
+          if (frameVerdict.value !== "draw") return; // hold / rebuild / fallback — 직전 화면 유지
+          ctx.clearRect(0, 0, RENDER_W, RENDER_H);
+          ctx.drawImage(sctx.canvas, 0, 0);
+          drawOverlayHud(ctx, inst);
+          return;
+        }
       }
+
       if (frameVerdict.value !== "draw") return; // hold / rebuild / fallback — 직전 화면 유지
 
       ctx.clearRect(0, 0, RENDER_W, RENDER_H);
-      ctx.drawImage(sctx.canvas, 0, 0);
+      ctx.drawImage(renderer.domElement, 0, 0);
       drawOverlayHud(ctx, inst);
     });
 
@@ -2096,6 +2131,52 @@ export default function ThreeBankAssemblyCanvas({
   const isAEmpty = aTone === "REPLACE";
   const isBEmpty = bTone === "REPLACE";
 
+  const latestPayloadRef = useRef<Omit<BankAssemblyInstance, "id" | "canvas">>({
+    gasColor,
+    pctA,
+    pctB,
+    isAOpen,
+    isBOpen,
+    isADanger: chA.status === "DANGER",
+    isBDanger: chB.status === "DANGER",
+    isAFault: chA.status === "SENSOR_FAULT",
+    isBFault: chB.status === "SENSOR_FAULT",
+    isAWarn: chA.status === "WARN",
+    isBWarn: chB.status === "WARN",
+    isAEmpty,
+    isBEmpty,
+    opA,
+    opB,
+    aUnavailable,
+    bUnavailable,
+    aTone,
+    bTone,
+    standalone,
+  });
+  latestPayloadRef.current = {
+    gasColor,
+    pctA,
+    pctB,
+    isAOpen,
+    isBOpen,
+    isADanger: chA.status === "DANGER",
+    isBDanger: chB.status === "DANGER",
+    isAFault: chA.status === "SENSOR_FAULT",
+    isBFault: chB.status === "SENSOR_FAULT",
+    isAWarn: chA.status === "WARN",
+    isBWarn: chB.status === "WARN",
+    isAEmpty,
+    isBEmpty,
+    opA,
+    opB,
+    aUnavailable,
+    bUnavailable,
+    aTone,
+    bTone,
+    standalone,
+  };
+
+  // 1) 마운트/언마운트 전용 — 실제 메뉴 이탈/복귀 시에만 등록·해제하여 데이터 갱신 중 폴백 백오프 오동작 방지
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -2108,26 +2189,7 @@ export default function ThreeBankAssemblyCanvas({
     eng.instances.set(id, {
       id,
       canvas,
-      gasColor,
-      pctA,
-      pctB,
-      isAOpen,
-      isBOpen,
-      isADanger: chA.status === "DANGER",
-      isBDanger: chB.status === "DANGER",
-      isAFault: chA.status === "SENSOR_FAULT",
-      isBFault: chB.status === "SENSOR_FAULT",
-      isAWarn: chA.status === "WARN",
-      isBWarn: chB.status === "WARN",
-      isAEmpty,
-      isBEmpty,
-      opA,
-      opB,
-      aUnavailable,
-      bUnavailable,
-      aTone,
-      bTone,
-      standalone,
+      ...latestPayloadRef.current,
     });
 
     // 메뉴를 나갔다가 돌아오면(0 → 1+) 이전 폴백 타이머를 기다리지 않고 즉시 3D 복귀를 시도한다
@@ -2138,9 +2200,17 @@ export default function ThreeBankAssemblyCanvas({
     startRenderLoop();
 
     return () => {
-      eng.instances.delete(id);
-      if (eng.instances.size === 0) stopRenderLoop();
+      const cur = engine ?? eng;
+      cur.instances.delete(id);
+      if (cur.instances.size === 0) stopRenderLoop();
     };
+  }, []);
+
+  // 2) 압력·상태 값 갱신 전용 — 인스턴스 등록을 해제하지 않고 필드만 제자리 갱신
+  useEffect(() => {
+    const existing = engine?.instances.get(idRef.current);
+    if (!existing) return;
+    Object.assign(existing, latestPayloadRef.current);
   }, [
     gasColor,
     pctA,

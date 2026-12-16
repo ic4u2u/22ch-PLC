@@ -104,13 +104,36 @@ async function synthesizeWithQwen3(
   return null;
 }
 
+// 폐쇄망(인터넷 미연결) 미니PC에서 매 경보마다 8~10초 타임아웃을 반복하지 않도록 5분 쿨다운 적용
+const EXTERNAL_TTS_COOLDOWN_MS = 5 * 60 * 1000;
+let externalTtsCooldownUntil = 0;
+
+function isOfflineTtsForced(): boolean {
+  const flag = (process.env.OFFLINE_TTS || process.env.DISABLE_EXTERNAL_TTS || "").toLowerCase();
+  return flag === "1" || flag === "true" || flag === "yes";
+}
+
+function localFallbackResponse(cleanText: string) {
+  return NextResponse.json(
+    { ok: false, offline: true, fallback: "local", fallbackText: cleanText },
+    {
+      status: 200,
+      headers: {
+        "X-TTS-Engine": "Local-Browser-Fallback",
+        "X-TTS-Fallback": "local",
+        "Cache-Control": "no-store",
+      },
+    }
+  );
+}
+
 async function synthesizeWithNeuralEdge(
   cleanText: string,
   voice: string
 ): Promise<Buffer | null> {
   const tts = new MsEdgeTTS({
-    connectionTimeoutMs: 4000,
-    synthesisTimeoutMs: 6000,
+    connectionTimeoutMs: 2500,
+    synthesisTimeoutMs: 4000,
   });
   try {
     const neuralVoice =
@@ -151,6 +174,11 @@ export async function GET(req: NextRequest) {
 
   const cleanText = normalizeKoreanPronunciation(rawText).slice(0, 260);
 
+  // 폐쇄망 강제 옵션이거나 직전 외부망 실패 쿨다운 중이면 0ms로 즉시 로컬 음성 폴백 안내
+  if (isOfflineTtsForced() || Date.now() < externalTtsCooldownUntil) {
+    return localFallbackResponse(cleanText);
+  }
+
   // [1순위] DashScope 최신 Qwen3-TTS Instruct (`qwen3-tts-instruct-flash` + Sohee)
   const dashscopeKey = process.env.DASHSCOPE_API_KEY || process.env.QWEN_API_KEY;
   if (dashscopeKey) {
@@ -189,7 +217,7 @@ export async function GET(req: NextRequest) {
         "User-Agent":
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
       },
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(2500),
     });
 
     if (res.ok) {
@@ -207,8 +235,7 @@ export async function GET(req: NextRequest) {
     // 네트워크 차단 시 클라이언트 신경망 보이스로 폴백
   }
 
-  return NextResponse.json(
-    { ok: false, fallbackText: cleanText },
-    { status: 503 }
-  );
+  // 모든 외부 TTS 실패 → 폐쇄망으로 간주하고 5분간 즉시 로컬 폴백 유도
+  externalTtsCooldownUntil = Date.now() + EXTERNAL_TTS_COOLDOWN_MS;
+  return localFallbackResponse(cleanText);
 }

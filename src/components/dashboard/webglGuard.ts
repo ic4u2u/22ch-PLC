@@ -32,7 +32,7 @@ export interface WebGLGuardOptions {
   blankConfirmChecks?: number;
   /** 2D 폴백으로 내려가기 전에 3D 렌더러 재생성을 시도할 횟수 (기본 1) */
   maxRebuildAttempts?: number;
-  /** 컨텍스트 손실 감지 후 재생성까지 기다리는 시간 (기본 1200ms) */
+  /** 컨텍스트 손실 감지 후 재생성까지 기다리는 시간 (기본 3500ms — 내장 GPU 드라이버 자연 복구 대기) */
   lostRebuildDelayMs?: number;
   /** 폴백 상태에서 3D 복귀를 처음 재시도하는 간격 (기본 5000ms) */
   recoverIntervalMs?: number;
@@ -50,7 +50,7 @@ type ResolvedGuardOptions = Required<Omit<WebGLGuardOptions, "onTransition">>;
 const DEFAULTS: ResolvedGuardOptions = {
   blankConfirmChecks: 3,
   maxRebuildAttempts: 1,
-  lostRebuildDelayMs: 1200,
+  lostRebuildDelayMs: 3500,
   recoverIntervalMs: 5000,
   maxRecoverIntervalMs: 30000,
   wakeGapMs: 2500,

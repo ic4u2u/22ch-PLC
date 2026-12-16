@@ -121,11 +121,22 @@ try {
     assert.strictEqual(g.shouldRetry3D(97100), true);
   });
 
-  test("컨텍스트 손실은 1.2초 대기 후 재생성, 그 전에는 화면 유지", () => {
+  test("컨텍스트 손실은 3.5초 대기 후 재생성, 그 전에는 화면 유지", () => {
     const g = new WebGLViewGuard();
     assert.strictEqual(g.observe(1000, lost), "hold");
-    assert.strictEqual(g.observe(1800, lost), "hold");
-    assert.strictEqual(g.observe(2200, lost), "rebuild");
+    assert.strictEqual(g.observe(3500, lost), "hold");
+    assert.strictEqual(g.observe(4499, lost), "hold");
+    assert.strictEqual(g.observe(4500, lost), "rebuild");
+  });
+
+  test("컨텍스트 손실이 3.5초 안에 자연 복구되면 재생성 없이 3D 유지", () => {
+    const g = new WebGLViewGuard();
+    assert.strictEqual(g.observe(1000, lost), "hold");
+    assert.strictEqual(g.observe(3000, lost), "hold");
+    assert.strictEqual(g.observe(3600, ok), "draw");
+    assert.strictEqual(g.mode, "3d");
+    assert.strictEqual(g.rebuildAttempts, 0);
+    assert.strictEqual(g.transitions().length, 0);
   });
 
   test("폴백 중 컨텍스트 손실은 2D 표시 유지", () => {
@@ -200,8 +211,8 @@ try {
   test("전환 로그: 컨텍스트 손실(context_lost) 사유 기록", () => {
     const g = new WebGLViewGuard();
     g.observe(1000, lost);
-    g.observe(2200, lost);
-    assert.strictEqual(g.onRebuildResult(2300, false), "fallback");
+    g.observe(4500, lost);
+    assert.strictEqual(g.onRebuildResult(4600, false), "fallback");
     const logs = g.transitions();
     assert.strictEqual(logs[0].reason, "context_lost");
     assert.strictEqual(g.snapshot().fallbackReason, "context_lost");

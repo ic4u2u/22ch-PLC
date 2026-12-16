@@ -31,10 +31,10 @@ export function getOperationStatusOptionLabel(status: CylinderOperationStatus): 
 
 // 상용 버전 정식 출시 전까지 화면 상단에 표시할 최신 버전 및 업데이트 일시 스탬프
 // next.config.mjs에서 실행/빌드 시점에 자동 주입되는 한국 시간(KST) 스탬프를 우선 사용합니다.
-const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-15 08:20";
+const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-16 12:30";
 
 export const APP_UPDATE_STAMP =
-  `v2.20 · 업데이트: ${BUILD_DATE_STAMP} (3D 워치독 복귀 재시도 5초부터(5→10→20→30초) · 메뉴 복귀 시 즉시 3D 복귀 · 3D↔2D 전환 로그 __acsc3dBank.logs() · 실린더 기포·배관 유체 흐름 1/3로 완화)`;
+  `v2.21 · 업데이트: ${BUILD_DATE_STAMP} (3D 컨텍스트 자연복구 3.5초 대기 · 안전한 WebGL 정리 · 장시간 GPU 부하 1/30 경감 · 폐쇄망 음성경보 즉시 폴백 · THREE.Clock/404 경고 제거)`;
 
 export type FacilityZone = "CABINET" | "AUTO_CHANGE";
 
@@ -667,10 +667,33 @@ export function humanizeKoreanSpeech(raw: string): string {
 }
 
 let activeTtsAudio: HTMLAudioElement | null = null;
+let activeTtsObjectUrl: string | null = null;
+let activeTtsSeq = 0;
+let serverTtsCooldownUntil = 0;
+const SERVER_TTS_COOLDOWN_MS = 5 * 60 * 1000;
+
+function cleanupActiveTtsAudio() {
+  if (activeTtsAudio) {
+    try {
+      activeTtsAudio.pause();
+    } catch {
+      // 무시
+    }
+    activeTtsAudio = null;
+  }
+  if (activeTtsObjectUrl) {
+    try {
+      URL.revokeObjectURL(activeTtsObjectUrl);
+    } catch {
+      // 무시
+    }
+    activeTtsObjectUrl = null;
+  }
+}
 
 /**
  * Qwen3-TTS Instruct(Sohee) / 한국어 신경망 아나운서 (`/api/tts`) 기반 음성 방송
- * (폐쇄망 오프라인 시 로컬 Natural Neural Voice 자동 폴백)
+ * (폐쇄망 오프라인·외부망 차단 시 쿨다운 적용으로 0초 지연 로컬 Natural Neural Voice 자동 폴백)
  */
 export function speakKoreanAlarm(
   text: string,
@@ -678,26 +701,72 @@ export function speakKoreanAlarm(
 ) {
   if (typeof window === "undefined") return;
   const cleanText = humanizeKoreanSpeech(text);
+  const seq = ++activeTtsSeq;
 
   try {
-    if (activeTtsAudio) {
-      activeTtsAudio.pause();
-      activeTtsAudio = null;
-    }
+    cleanupActiveTtsAudio();
     if ("speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
 
-    const audio = new Audio(
-      `/api/tts?text=${encodeURIComponent(cleanText)}&voice=${voice}`
-    );
-    audio.playbackRate = 1.0;
-    activeTtsAudio = audio;
-
-    audio.play().catch(() => {
-      // 오프라인 폐쇄망 환경이거나 브라우저 정책으로 실패 시 로컬 신경망(Natural) 한국어 음성 우선 선택
+    // 오프라인이거나 직전 서버 TTS 실패 쿨다운 중이면 0ms로 즉시 로컬 한국어 음성 재생
+    if (
+      (typeof navigator !== "undefined" && navigator.onLine === false) ||
+      Date.now() < serverTtsCooldownUntil
+    ) {
       speakLocalNaturalKorean(cleanText);
-    });
+      return;
+    }
+
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = controller ? window.setTimeout(() => controller.abort(), 4500) : null;
+
+    void fetch(`/api/tts?text=${encodeURIComponent(cleanText)}&voice=${voice}`, {
+      signal: controller?.signal,
+    })
+      .then(async (res) => {
+        if (timer !== null) window.clearTimeout(timer);
+        if (seq !== activeTtsSeq) return;
+        const contentType = res.headers.get("content-type") || "";
+        if (!res.ok || !contentType.startsWith("audio/")) {
+          // 서버가 폐쇄망 폴백(JSON) 또는 오류 응답 → 5분간 서버 재시도 생략 후 즉시 로컬 음성 재생
+          serverTtsCooldownUntil = Date.now() + SERVER_TTS_COOLDOWN_MS;
+          speakLocalNaturalKorean(cleanText);
+          return;
+        }
+        const blob = await res.blob();
+        if (seq !== activeTtsSeq) return;
+        const objectUrl = URL.createObjectURL(blob);
+        const audio = new Audio(objectUrl);
+        audio.playbackRate = 1.0;
+        activeTtsAudio = audio;
+        activeTtsObjectUrl = objectUrl;
+
+        const release = () => {
+          if (activeTtsObjectUrl === objectUrl) {
+            cleanupActiveTtsAudio();
+          } else {
+            try {
+              URL.revokeObjectURL(objectUrl);
+            } catch {
+              // 무시
+            }
+          }
+        };
+        audio.addEventListener("ended", release, { once: true });
+        audio.addEventListener("error", release, { once: true });
+
+        audio.play().catch(() => {
+          release();
+          if (seq === activeTtsSeq) speakLocalNaturalKorean(cleanText);
+        });
+      })
+      .catch(() => {
+        if (timer !== null) window.clearTimeout(timer);
+        if (seq !== activeTtsSeq) return;
+        serverTtsCooldownUntil = Date.now() + SERVER_TTS_COOLDOWN_MS;
+        speakLocalNaturalKorean(cleanText);
+      });
   } catch {
     speakLocalNaturalKorean(cleanText);
   }
