@@ -1,0 +1,1100 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>미니PC 뽀글이 2D·3D 복구 로그 분석 및 개선 보고서</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-soft: #f1f5f9;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --text-sub: #475569;
+      --text-muted: #64748b;
+      --primary: #0284c7;
+      --primary-soft: #e0f2fe;
+      --primary-text: #0369a1;
+      --success: #059669;
+      --success-soft: #d1fae5;
+      --success-text: #065f46;
+      --warn: #d97706;
+      --warn-soft: #fef3c7;
+      --warn-text: #92400e;
+      --danger: #e11d48;
+      --danger-soft: #ffe4e6;
+      --danger-text: #9f1239;
+      --purple: #7c3aed;
+      --purple-soft: #ede9fe;
+      --purple-text: #5b21b6;
+      --code-bg: #0f172a;
+      --code-text: #e2e8f0;
+      --shadow: 0 4px 20px rgba(15, 23, 42, 0.06);
+    }
+
+    body.dark {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-soft: #1e293b;
+      --border: #263248;
+      --text: #f1f5f9;
+      --text-sub: #cbd5e1;
+      --text-muted: #94a3b8;
+      --primary: #38bdf8;
+      --primary-soft: rgba(56, 189, 248, 0.14);
+      --primary-text: #7dd3fc;
+      --success: #10b981;
+      --success-soft: rgba(16, 185, 129, 0.15);
+      --success-text: #6ee7b7;
+      --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, 0.15);
+      --warn-text: #fcd34d;
+      --danger: #fb7185;
+      --danger-soft: rgba(244, 63, 94, 0.15);
+      --danger-text: #fda4af;
+      --purple: #a78bfa;
+      --purple-soft: rgba(167, 139, 250, 0.15);
+      --purple-text: #ddd6fe;
+      --code-bg: #020617;
+      --code-text: #bae6fd;
+      --shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      padding: 20px 14px 64px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Malgun Gothic", "Apple SD Gothic Neo", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      line-height: 1.7;
+      font-size: 15px;
+      transition: background 0.2s ease, color 0.2s ease;
+    }
+
+    .container {
+      max-width: 980px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    /* 상단 툴바 */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      box-shadow: var(--shadow);
+      position: sticky;
+      top: 10px;
+      z-index: 20;
+    }
+    .nav-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .nav-links a {
+      text-decoration: none;
+      color: var(--text-sub);
+      font-size: 13px;
+      font-weight: 700;
+      padding: 5px 10px;
+      border-radius: 8px;
+      transition: background 0.15s, color 0.15s;
+    }
+    .nav-links a:hover {
+      background: var(--surface-soft);
+      color: var(--primary);
+    }
+    .toolbar-actions {
+      display: flex;
+      gap: 8px;
+    }
+    .btn {
+      border: 1px solid var(--border);
+      background: var(--surface-soft);
+      color: var(--text);
+      font-size: 12.5px;
+      font-weight: 700;
+      padding: 6px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .btn:hover {
+      border-color: var(--primary);
+      color: var(--primary);
+    }
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #ffffff;
+    }
+    body.dark .btn-primary {
+      color: #082f49;
+    }
+    .btn-primary:hover {
+      opacity: 0.92;
+      color: #ffffff;
+    }
+    body.dark .btn-primary:hover {
+      color: #082f49;
+    }
+
+    /* 히어로 섹션 */
+    .hero {
+      background: var(--surface);
+      border: 2px solid var(--primary);
+      border-radius: 20px;
+      padding: 28px 26px;
+      box-shadow: var(--shadow);
+    }
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 4px 12px;
+      border-radius: 999px;
+    }
+    .pill-success { background: var(--success-soft); color: var(--success-text); }
+    .pill-primary { background: var(--primary-soft); color: var(--primary-text); }
+    .pill-warn { background: var(--warn-soft); color: var(--warn-text); }
+    .pill-danger { background: var(--danger-soft); color: var(--danger-text); }
+    .pill-purple { background: var(--purple-soft); color: var(--purple-text); }
+
+    h1 {
+      margin: 0 0 10px;
+      font-size: 25px;
+      line-height: 1.35;
+      letter-spacing: -0.02em;
+    }
+    .hero-sub {
+      margin: 0;
+      color: var(--text-sub);
+      font-size: 15px;
+    }
+
+    .analogy-box {
+      margin-top: 18px;
+      padding: 16px 18px;
+      background: var(--success-soft);
+      border-left: 5px solid var(--success);
+      border-radius: 12px;
+      color: var(--success-text);
+      font-size: 14.5px;
+    }
+    .analogy-box strong { display: block; margin-bottom: 4px; font-size: 15px; }
+
+    /* KPI 그리드 */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 18px;
+    }
+    @media (max-width: 760px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .kpi {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+    }
+    .kpi-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+    }
+    .kpi-val {
+      font-size: 22px;
+      font-weight: 900;
+      color: var(--text);
+      line-height: 1.2;
+    }
+    .kpi-val.ok { color: var(--success); }
+    .kpi-val.info { color: var(--primary); }
+    .kpi-val.warn { color: var(--warn); }
+    .kpi-desc {
+      font-size: 12px;
+      color: var(--text-sub);
+      margin-top: 4px;
+    }
+
+    /* 일반 카드 */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 24px;
+      box-shadow: var(--shadow);
+    }
+    .section-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+    .section-badge {
+      background: var(--primary);
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 900;
+      padding: 4px 11px;
+      border-radius: 999px;
+    }
+    body.dark .section-badge { color: #082f49; }
+    h2 {
+      margin: 0;
+      font-size: 19px;
+      letter-spacing: -0.01em;
+    }
+    h3 {
+      margin: 16px 0 8px;
+      font-size: 16px;
+      color: var(--primary-text);
+    }
+    p { margin: 8px 0; color: var(--text-sub); }
+    ul, ol { margin: 8px 0; padding-left: 20px; color: var(--text-sub); }
+    li { margin-bottom: 6px; }
+
+    /* 초보자 용어 카드 */
+    .glossary-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 10px;
+    }
+    @media (max-width: 720px) {
+      .glossary-grid { grid-template-columns: 1fr; }
+    }
+    .glossary-item {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+    .glossary-term {
+      font-weight: 800;
+      font-size: 14.5px;
+      color: var(--text);
+      margin-bottom: 4px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .glossary-en {
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 1px 6px;
+      border-radius: 6px;
+      color: var(--primary-text);
+    }
+    .glossary-desc {
+      font-size: 13.5px;
+      color: var(--text-sub);
+      margin: 0;
+    }
+
+    /* 타임라인 */
+    .timeline {
+      position: relative;
+      padding-left: 26px;
+      margin-top: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .timeline::before {
+      content: "";
+      position: absolute;
+      left: 8px;
+      top: 8px;
+      bottom: 8px;
+      width: 3px;
+      background: var(--border);
+      border-radius: 99px;
+    }
+    .tl-item {
+      position: relative;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+    }
+    .tl-dot {
+      position: absolute;
+      left: -24px;
+      top: 18px;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      border: 3px solid var(--surface);
+      background: var(--primary);
+    }
+    .tl-dot.warn { background: var(--warn); }
+    .tl-dot.danger { background: var(--danger); }
+    .tl-dot.success { background: var(--success); }
+    .tl-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .tl-title {
+      font-weight: 800;
+      font-size: 15px;
+      color: var(--text);
+    }
+    .tl-time {
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-muted);
+      background: var(--surface);
+      padding: 2px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+    }
+
+    /* 125초 백오프 시각화 막대 */
+    .backoff-box {
+      margin-top: 12px;
+      padding: 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+    .backoff-title {
+      font-size: 13px;
+      font-weight: 800;
+      color: var(--text);
+      margin-bottom: 10px;
+    }
+    .backoff-bar {
+      display: flex;
+      width: 100%;
+      height: 36px;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      font-size: 11.5px;
+      font-weight: 800;
+    }
+    .seg {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #ffffff;
+      border-right: 1px solid rgba(255,255,255,0.28);
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    .seg:last-child { border-right: none; }
+    .seg-fail-1 { width: 4%; min-width: 28px; background: #f59e0b; }
+    .seg-fail-2 { width: 8%; min-width: 36px; background: #ea580c; }
+    .seg-fail-3 { width: 16%; background: #dc2626; }
+    .seg-fail-4 { width: 24%; background: #be123c; }
+    .seg-fail-5 { width: 24%; background: #9f1239; }
+    .seg-ok     { width: 24%; background: #059669; }
+    .backoff-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--text-sub);
+    }
+
+    /* 코드 & 표 */
+    code {
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 13px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      padding: 1px 6px;
+      border-radius: 5px;
+      color: var(--primary-text);
+    }
+    pre {
+      margin: 10px 0;
+      padding: 14px 16px;
+      background: var(--code-bg);
+      color: var(--code-text);
+      border-radius: 12px;
+      overflow-x: auto;
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 12.5px;
+      line-height: 1.55;
+    }
+    .table-wrap {
+      overflow-x: auto;
+      margin-top: 10px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+      min-width: 560px;
+    }
+    th, td {
+      padding: 10px 12px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    tr:last-child td { border-bottom: none; }
+    th {
+      background: var(--surface-soft);
+      color: var(--text);
+      font-weight: 800;
+      font-size: 13px;
+    }
+    td { color: var(--text-sub); }
+
+    /* 필터 버튼 */
+    .filter-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .filter-btn {
+      border: 1px solid var(--border);
+      background: var(--surface-soft);
+      color: var(--text-sub);
+      font-size: 13px;
+      font-weight: 700;
+      padding: 6px 14px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .filter-btn.active {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #ffffff;
+    }
+    body.dark .filter-btn.active { color: #082f49; }
+
+    /* 개선 항목 카드 */
+    .imp-list {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .imp-card {
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      background: var(--surface-soft);
+    }
+    .imp-card.p1 { border-left: 5px solid var(--danger); }
+    .imp-card.p2 { border-left: 5px solid var(--warn); }
+    .imp-card.p3 { border-left: 5px solid var(--primary); }
+    .imp-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .imp-title {
+      font-size: 16px;
+      font-weight: 800;
+      color: var(--text);
+    }
+    .imp-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 10px;
+    }
+    @media (max-width: 720px) {
+      .imp-grid { grid-template-columns: 1fr; }
+    }
+    .imp-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      font-size: 13.5px;
+    }
+    .imp-box-title {
+      font-size: 12px;
+      font-weight: 800;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+      text-transform: uppercase;
+    }
+    details {
+      margin-top: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+    }
+    summary {
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--primary-text);
+    }
+
+    /* 알림 박스 */
+    .callout {
+      padding: 14px 16px;
+      border-radius: 12px;
+      font-size: 14px;
+      margin: 12px 0;
+    }
+    .callout-info {
+      background: var(--primary-soft);
+      border-left: 4px solid var(--primary);
+      color: var(--primary-text);
+    }
+    .callout-warn {
+      background: var(--warn-soft);
+      border-left: 4px solid var(--warn);
+      color: var(--warn-text);
+    }
+
+    .footer {
+      text-align: center;
+      font-size: 12.5px;
+      color: var(--text-muted);
+      padding-top: 8px;
+    }
+
+    /* 인쇄 최적화 */
+    @media print {
+      body { background: #ffffff !important; color: #0f172a !important; padding: 0; }
+      .topbar, .filter-row { display: none !important; }
+      .card, .hero { box-shadow: none !important; break-inside: avoid; }
+      .imp-card { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- 상단 고정 내비게이션 -->
+    <div class="topbar">
+      <div class="nav-links">
+        <a href="#summary">요약</a>
+        <a href="#glossary">초보 용어사전</a>
+        <a href="#timeline">시간순 분석</a>
+        <a href="#console-table">진단결과 해석</a>
+        <a href="#improvements">개선사항 6가지</a>
+        <a href="#roadmap">다음 계획</a>
+      </div>
+      <div class="toolbar-actions">
+        <button class="btn" id="themeBtn" type="button" onclick="toggleTheme()">🌙 다크 모드</button>
+        <button class="btn btn-primary" type="button" onclick="window.print()">🖨️ 인쇄 / PDF 저장</button>
+      </div>
+    </div>
+
+    <!-- 1. 종합 판정 히어로 -->
+    <section id="summary" class="hero">
+      <div class="pill-row">
+        <span class="pill pill-success">✅ 3D 자동 복구(워치독) 정상 검증 완료</span>
+        <span class="pill pill-primary">22ch-PLC v2.20 · 현장 미니PC 로그 분석</span>
+        <span class="pill pill-warn">장시간 운전 개선 포인트 6건 발견</span>
+      </div>
+      <h1>미니PC '뽀글이' 2D ↔ 3D 자동 복구 로그 분석 및 개선 보고서</h1>
+      <p class="hero-sub">
+        정호 님이 전달해 준 브라우저 콘솔 로그(<code>2d-3d_콘솔_파일.txt</code>)와 상태 진단 기록(<code>_acsc3dBank.Status()~~~~logs().txt</code>)을 실제 소스 코드와 1:1 대조하여, <b>초보자도 한눈에 이해할 수 있게</b> 정리했습니다.
+      </p>
+
+      <div class="analogy-box">
+        <strong>💡 초보자용 한 줄 요약 (무슨 일이 있었나요?)</strong>
+        미니PC를 <b>약 14시간 12분 동안</b> 계속 켜두고 운전하던 중 내장 그래픽(WebGL)이 잠시 끊겼고, 크롬 브라우저가 PC 보호를 위해 약 2분간 3D 화면을 막았습니다.
+        하지만 우리 시스템의 <b>3D 워치독(자동 복구 기능)</b>이 그 2분 동안 <b>2D 비상 화면</b>으로 관제를 끊김 없이 유지했고, 크롬 차단이 풀리자마자 <b>125.2초 만에 11개 뱅크 전체를 3D 입체 뽀글이 화면으로 자동 복귀</b>시켰습니다!
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="kpi-label">연속 가동 후 발생 시점</div>
+          <div class="kpi-val info">14.2시간</div>
+          <div class="kpi-desc">페이지 실행 51,107초 경과</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">3D → 2D 비상 전환</div>
+          <div class="kpi-val warn">1회 (정상)</div>
+          <div class="kpi-desc">17:43:25 · 화면 먹통 없음</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">2D → 3D 자동 복귀</div>
+          <div class="kpi-val ok">125.2초</div>
+          <div class="kpi-desc">17:45:32 · 5회 재시도 후 성공</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">최종 관제 상태</div>
+          <div class="kpi-val ok">11 / 11 정상</div>
+          <div class="kpi-desc">mode: "3d" · 렌더러 정상</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. 초보자용 핵심 용어 사전 -->
+    <section id="glossary" class="card">
+      <div class="section-head">
+        <span class="section-badge">STEP 1</span>
+        <h2>초보자를 위한 핵심 용어 쉽게 이해하기</h2>
+      </div>
+      <p>로그에 나오는 영어 단어들이 낯설 수 있습니다. 현장 설비에 비유하면 아주 간단합니다.</p>
+      <div class="glossary-grid">
+        <div class="glossary-item">
+          <div class="glossary-term">🎨 WebGL / 컨텍스트 <span class="glossary-en">WebGL Context</span></div>
+          <p class="glossary-desc">브라우저 안에서 3D 입체 실린더와 기포(뽀글이)를 그려 주는 <b>"그래픽 작업실"</b>입니다. 미니PC의 내장 그래픽 칩(GPU)을 빌려 씁니다.</p>
+        </div>
+        <div class="glossary-item">
+          <div class="glossary-term">⚡ 컨텍스트 손실 <span class="glossary-en">context_lost</span></div>
+          <p class="glossary-desc">장시간 운전이나 드라이버 재시작 등으로 <b>"그래픽 작업실 전기가 잠깐 나간 상태"</b>입니다. 방치하면 3D 화면이 까맣게 멈춥니다.</p>
+        </div>
+        <div class="glossary-item">
+          <div class="glossary-term">🛟 2D 폴백 <span class="glossary-en">3D → 2D Fallback</span></div>
+          <p class="glossary-desc">3D 작업실이 멈췄을 때 화면이 죽지 않도록 가벼운 <b>2D 평면 그림으로 자동 전환해 압력·상태를 계속 보여 주는 비상 발전기</b>입니다.</p>
+        </div>
+        <div class="glossary-item">
+          <div class="glossary-term">🛡️ 3D 워치독 <span class="glossary-en">3D-Watchdog</span></div>
+          <p class="glossary-desc">2D 비상 화면으로 내려간 뒤에도 <code>5초→10초→20초→30초</code> 간격으로 <b>"3D 다시 켜졌나?" 계속 확인해 자동으로 3D로 되돌리는 경비원</b>입니다.</p>
+        </div>
+        <div class="glossary-item">
+          <div class="glossary-term">🚧 크롬 WebGL 차단 <span class="glossary-en">was blocked</span></div>
+          <p class="glossary-desc">짧은 시간에 그래픽 오류가 반복되면 크롬 브라우저가 PC 멈춤을 막으려고 <b>약 2분간 3D 생성을 잠그는 안전 차단기</b>입니다.</p>
+        </div>
+        <div class="glossary-item">
+          <div class="glossary-term">🔊 음성 안내 503 <span class="glossary-en">/api/tts 503</span></div>
+          <p class="glossary-desc">"질소 B통 압력이 0 바입니다" 같은 경보 방송 기능입니다. 인터넷이 없는 폐쇄망 미니PC에서 외부 AI 성우 서버 접속이 실패한 기록입니다.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. 시간순 로그 정밀 분석 -->
+    <section id="timeline" class="card">
+      <div class="section-head">
+        <span class="section-badge">STEP 2</span>
+        <h2>로그에 찍힌 사건을 시간순으로 따라가기</h2>
+      </div>
+      <p>첫 번째 파일(<code>2d-3d_콘솔_파일.txt</code>)의 1~46행을 시간 순서대로 풀어낸 내용입니다.</p>
+
+      <div class="timeline">
+        <div class="tl-item">
+          <div class="tl-dot warn"></div>
+          <div class="tl-head">
+            <span class="tl-title">① 1차 WebGL 손실 → 즉시 복구 직후, 리소스 삭제 에러 256건 발생</span>
+            <span class="tl-time">콘솔 1~8행</span>
+          </div>
+          <p>
+            처음 한 번 <code>Context Lost</code>가 일어났다가 곧바로 <code>Context Restored</code>로 살아났습니다.
+            그런데 그 직후 <code>INVALID_OPERATION: delete</code>(205건) + <code>deleteVertexArray</code>(51건) = <b>총 256건의 WebGL 에러</b>가 한꺼번에 쏟아졌습니다.
+          </p>
+          <p>
+            <b>쉽게 말하면:</b> 전기가 나갔다 들어온 새 작업실에서, 정리 코드가 <b>"이전 작업실 물건"을 지우려고 시도</b>하면서 크롬이 경고를 쏟아낸 것입니다. (개선사항 #1에서 해결!)
+          </p>
+        </div>
+
+        <div class="tl-item">
+          <div class="tl-dot"></div>
+          <div class="tl-head">
+            <span class="tl-title">② 긴급 음성 경보 API 503 에러 & 파비콘 404</span>
+            <span class="tl-time">콘솔 9~10행</span>
+          </div>
+          <p>
+            질소(N5) B통 압력 0 bar 긴급 안내 방송을 위해 <code>/api/tts</code>를 호출했으나 <b>503(서비스 불가)</b>이 떴습니다.
+            현장 미니PC에 외부 인터넷이 연결되어 있지 않아 Qwen3 → MS Edge → Google TTS 3단계가 모두 타임아웃(최대 8~10초 대기)된 뒤 실패한 것입니다.
+            이후 브라우저 내장 한국어 음성으로 넘어가긴 하지만 <b>경보가 늦게 나올 수 있어 개선이 필요</b>합니다.
+          </p>
+          <p>
+            <code>/favicon.ico 404</code>는 브라우저 탭 작은 아이콘 파일이 아직 없어서 생긴 단순 경고입니다.
+          </p>
+        </div>
+
+        <div class="tl-item">
+          <div class="tl-dot danger"></div>
+          <div class="tl-head">
+            <span class="tl-title">③ 2차 WebGL 손실 → 크롬 2분 차단 발동 → 2D 비상 화면 전환</span>
+            <span class="tl-time">2026-12-16 17:43:25 · 콘솔 11~20행</span>
+          </div>
+          <p>
+            <code>GL_CONTEXT_LOST_KHR</code>로 그래픽 컨텍스트가 다시 끊겼습니다.
+            워치독이 1.2초 뒤 3D를 새로 만들려 했지만, 이미 짧은 시간에 손실이 반복된 탓에 크롬이
+            <code>Web page caused context loss and was blocked</code>(웹 페이지가 손실을 유발해 차단됨) 메시지를 띄우며 <b>약 2분간 WebGL 생성을 막았습니다</b>.
+          </p>
+          <p>
+            이 순간 워치독이 <b>즉시 2D 폴백으로 안전 전환</b>하며 아래 로그를 남겼습니다:
+          </p>
+          <pre>[3D-Watchdog] 2026-12-16 17:43:25 3D → 2D 폴백 · 사유=context_lost(WebGL 컨텍스트 손실)</pre>
+        </div>
+
+        <div class="tl-item">
+          <div class="tl-dot success"></div>
+          <div class="tl-head">
+            <span class="tl-title">④ 2D 화면 유지 중 5회 자동 재시도 → 125.2초 만에 3D 완벽 복귀!</span>
+            <span class="tl-time">2026-12-16 17:45:32 · 콘솔 21~46행</span>
+          </div>
+          <p>
+            2D 비상 화면이 계속 정상 작동하는 동안, 워치독이 지수 백오프(점점 간격을 늘리며 재시도) 규칙대로 3D 복귀를 두드렸고, <b>크롬의 2분 차단이 풀린 직후인 6번째 시도(125.2초)에 한 번에 성공</b>했습니다!
+          </p>
+          <pre>[3D-Watchdog] 2026-12-16 17:45:32 2D → 3D 복귀 · 125.2초 · 재시도 5회</pre>
+
+          <div class="backoff-box">
+            <div class="backoff-title">⏱️ 125.2초가 나온 정확한 수학적 계산 (5 + 10 + 20 + 30 + 30 + 30 = 125초)</div>
+            <div class="backoff-bar">
+              <div class="seg seg-fail-1" title="1회차: 5초 후 실패">5s</div>
+              <div class="seg seg-fail-2" title="2회차: +10초 후 실패">10s</div>
+              <div class="seg seg-fail-3" title="3회차: +20초 후 실패">20s</div>
+              <div class="seg seg-fail-4" title="4회차: +30초 후 실패">30s (실패)</div>
+              <div class="seg seg-fail-5" title="5회차: +30초 후 실패">30s (실패)</div>
+              <div class="seg seg-ok" title="6회차: +30초(누적 125초) 복구 성공!">30s → ✅ 3D 복귀!</div>
+            </div>
+            <div class="backoff-legend">
+              <span>🟧🟥 1~5회차 재시도: 크롬 2분 차단 중이라 실패 (누적 95초까지)</span>
+              <span>🟩 6회차(누적 125.2초): 2분 차단 해제 직후 즉시 3D 복귀 성공</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. 두 번째 파일(_acsc3dBank) 해석표 -->
+    <section id="console-table" class="card">
+      <div class="section-head">
+        <span class="section-badge">STEP 3</span>
+        <h2>정호 님이 실행한 <code>__acsc3dBank</code> 진단 명령어 결과 해석</h2>
+      </div>
+      <p>두 번째 파일(<code>_acsc3dBank.Status()~~~~logs().txt</code>)에 적힌 숫자·영문 항목들이 무엇을 의미하는지 알기 쉽게 번역했습니다.</p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width: 22%;">항목 / 명령어</th>
+              <th style="width: 22%;">실제 기록 값</th>
+              <th>초보자용 쉬운 해석</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>mode</code> / <code>lastDirective</code></td>
+              <td><code>"3d"</code> / <code>"draw"</code></td>
+              <td><b>정상 3D 가동 중!</b> 현재 모든 뱅크를 3D로 정상 그리는 중입니다.</td>
+            </tr>
+            <tr>
+              <td><code>instances</code> / <code>hasRenderer</code></td>
+              <td><code>11</code> / <code>true</code></td>
+              <td><b>11개 가스 뱅크 전부 정상 연결됨.</b> 공유 3D 엔진도 살아 있습니다.</td>
+            </tr>
+            <tr>
+              <td><code>fallbacks</code> / <code>recoveries</code></td>
+              <td><code>1</code> / <code>1</code></td>
+              <td>지금까지 2D로 내려간 적 <b>1번</b>, 다시 3D로 살아난 적 <b>1번</b> (복구율 100%).</td>
+            </tr>
+            <tr>
+              <td><code>buildFailures</code></td>
+              <td><code>6</code></td>
+              <td>3D 생성 실패 누적 6회 = 최초 폴백 직전 1회 + 폴백 중 재시도 실패 5회. (완벽히 일치)</td>
+            </tr>
+            <tr>
+              <td><code>fallbackReason</code></td>
+              <td><code>"context_lost"</code></td>
+              <td><b>오해 주의!</b> 현재 고장이라는 뜻이 아니라 <i>"직전에 2D로 내려갔던 이유"</i>를 참고용으로 남겨 둔 것입니다. (<code>fallbackSince: null</code>이므로 현재는 3D 정상)</td>
+            </tr>
+            <tr>
+              <td><code>transitions()</code> 의 <code>at</code></td>
+              <td><code>51107210 ms</code></td>
+              <td>브라우저를 켠 지 <b>약 14시간 12분</b>(51,107초) 만에 발생했다는 뜻입니다. 장시간 운전 중 일어난 일입니다.</td>
+            </tr>
+            <tr>
+              <td><code>__acsc3dBank.rebuild()</code></td>
+              <td><code>mode: "3d"</code> 유지</td>
+              <td>수동으로 3D 엔진을 새로 고쳐 본 테스트 → <b>한 번에 깔끔히 성공</b>했습니다.</td>
+            </tr>
+            <tr>
+              <td><code>__acsc3dBank.loseContext()</code></td>
+              <td>즉시 반환값 <code>mode: "3d"</code></td>
+              <td>강제로 컨텍스트 손실을 일으키는 테스트 명령입니다. 손실 이벤트와 1.2초 대기 후에 상태가 바뀌므로, 호출 <b>직후</b> 찍힌 결과에는 아직 <code>"3d"</code>로 보이는 것이 정상입니다.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 5. 코드 대조 점검: 개선할 사항 6가지 -->
+    <section id="improvements" class="card">
+      <div class="section-head">
+        <span class="section-badge">STEP 4</span>
+        <h2>실제 소스 코드 점검 결과: 꼭 개선할 사항 6가지</h2>
+      </div>
+      <p>
+        복구 자체는 성공했지만, 24시간 365일 무인으로 돌아가야 하는 현장 미니PC 관제 특성상 <b>애초에 2분 차단이 덜 걸리게 만들고, 14시간 장시간 운전에도 그래픽이 지치지 않게 하며, 긴급 음성 경보가 늦지 않게</b> 아래 6가지를 개선하는 것을 권장합니다.
+      </p>
+
+      <div class="filter-row">
+        <button class="filter-btn active" type="button" onclick="filterImp('all', this)">전체 보기 (6)</button>
+        <button class="filter-btn" type="button" onclick="filterImp('p1', this)">🔴 최우선 (2)</button>
+        <button class="filter-btn" type="button" onclick="filterImp('p2', this)">🟠 중요 (3)</button>
+        <button class="filter-btn" type="button" onclick="filterImp('p3', this)">🔵 정리/일관성 (1)</button>
+      </div>
+
+      <div class="imp-list" id="impList">
+        <!-- 개선 1 -->
+        <div class="imp-card p1" data-prio="p1">
+          <div class="imp-head">
+            <span class="pill pill-danger">🔴 최우선 #1</span>
+            <span class="imp-title">3D 정리(dispose) 방식 개선 — 크롬 2분 차단 &amp; 256건 에러 원천 방지</span>
+          </div>
+          <div class="imp-grid">
+            <div class="imp-box">
+              <div class="imp-box-title">❓ 무엇이 문제인가요? (쉬운 설명)</div>
+              이미 전기가 나간 3D 작업실에 <code>forceContextLoss()</code> 스위치를 또 내려 경고를 만들고, 공유 부품(외피·볼트·기포)을 중복 삭제하며, 실패 직후 새 작업실을 2번 연속 두드려 크롬이 <b>"이 페이지가 자꾸 고장을 낸다"</b>고 판단해 2분 차단을 걸 위험을 높입니다.
+            </div>
+            <div class="imp-box">
+              <div class="imp-box-title">✅ 어떻게 개선하나요?</div>
+              컨텍스트가 이미 손실(<code>gl.isContextLost()</code>)된 경우 <code>forceContextLoss()</code>와 불필요한 GL 삭제를 건너뛰고, 공유 Geometry/Material은 <code>Set</code>으로 중복 제거 후 정리합니다. 실패 직후 즉시 2회 연속 재생성 시도도 제거합니다.
+            </div>
+          </div>
+          <details>
+            <summary>🔧 개발자용 코드 위치 보기</summary>
+            <ul>
+              <li><code>src/components/dashboard/ThreeBankAssemblyCanvas.tsx</code> — <code>disposeEngine3D()</code> (1547~1571행), <code>rebuildSharedEngine()</code> (1574~1595행)</li>
+              <li><code>src/components/dashboard/ThreeCylinderCanvas.tsx</code> — <code>disposeEngine3D()</code> (495~519행), <code>rebuildSharedEngine()</code> (522~546행)</li>
+            </ul>
+          </details>
+        </div>
+
+        <!-- 개선 2 -->
+        <div class="imp-card p1" data-prio="p1">
+          <div class="imp-head">
+            <span class="pill pill-danger">🔴 최우선 #2</span>
+            <span class="imp-title">컨텍스트 손실 후 대기 시간 1.2초 → 3.5~4초로 여유 확보</span>
+          </div>
+          <div class="imp-grid">
+            <div class="imp-box">
+              <div class="imp-box-title">❓ 무엇이 문제인가요? (쉬운 설명)</div>
+              미니PC 내장 그래픽 드라이버가 스스로 재시작(Windows TDR)하는 데 보통 <b>2~3초</b> 걸립니다. 지금처럼 <code>1.2초</code> 만에 워치독이 성급하게 새 렌더러를 만들면 브라우저의 자연 복구(<code>webglcontextrestored</code>)와 정면 충돌해 2분 차단으로 이어질 수 있습니다.
+            </div>
+            <div class="imp-box">
+              <div class="imp-box-title">✅ 어떻게 개선하나요?</div>
+              <code>lostRebuildDelayMs</code>를 <code>1200ms</code>에서 <code>3500~4000ms</code>로 늘립니다. 그 3~4초 동안 화면은 직전 정상 화면을 그대로 유지(<code>hold</code>)하므로 깜박임이 없고, 드라이버가 스스로 살아나면 2분 차단 없이 <b>3초 만에 부드럽게 복구</b>됩니다.
+            </div>
+          </div>
+          <details>
+            <summary>🔧 개발자용 코드 위치 보기</summary>
+            <ul>
+              <li><code>src/components/dashboard/webglGuard.ts</code> — <code>DEFAULTS.lostRebuildDelayMs</code> (53행)</li>
+              <li><code>tools/webgl-guard.test.mjs</code> — 변경된 기본값에 맞춰 단위 테스트 갱신</li>
+            </ul>
+          </details>
+        </div>
+
+        <!-- 개선 3 -->
+        <div class="imp-card p2" data-prio="p2">
+          <div class="imp-head">
+            <span class="pill pill-warn">🟠 중요 #3</span>
+            <span class="imp-title">14시간 장시간 운전 GPU·메모리 부하 1/15 이하로 경감</span>
+          </div>
+          <div class="imp-grid">
+            <div class="imp-box">
+              <div class="imp-box-title">❓ 무엇이 문제인가요? (쉬운 설명)</div>
+              현재 코드는 1초에 30번씩(<b>매 프레임마다</b>) <code>getImageData()</code>로 GPU 화면을 CPU로 복사해 빈 화면인지 검사합니다. 14시간이면 약 <b>150만 번</b> GPU를 멈춰 세운 셈입니다! 게다가 매 프레임 <code>new THREE.Color()</code>를 22개씩 새로 만들어(14시간 약 3,300만 개) 메모리 청소 부담도 큽니다.
+            </div>
+            <div class="imp-box">
+              <div class="imp-box-title">✅ 어떻게 개선하나요?</div>
+              빈 화면 검사는 <b>0.5~1초에 1회(15~30프레임마다 1회)</b>만 수행하도록 변경(그래도 1.5~3초면 빈 화면 감지!)하고, 색상 객체(<code>THREE.Color</code>)는 미리 2개만 만들어 재사용합니다. 미니PC 발열·GPU 피로도가 크게 줄어듭니다.
+            </div>
+          </div>
+          <details>
+            <summary>🔧 개발자용 코드 위치 보기</summary>
+            <ul>
+              <li><code>src/components/dashboard/ThreeBankAssemblyCanvas.tsx</code> — <code>renderTick()</code> 내 <code>isCanvasBlank()</code> 호출 및 <code>new THREE.Color()</code> (1784~1785행, 2027~2033행)</li>
+              <li><code>src/components/dashboard/ThreeCylinderCanvas.tsx</code> — <code>renderTick()</code> 내 <code>isCanvasBlank()</code> 호출 (780~786행)</li>
+            </ul>
+          </details>
+        </div>
+
+        <!-- 개선 4 -->
+        <div class="imp-card p2" data-prio="p2">
+          <div class="imp-head">
+            <span class="pill pill-warn">🟠 중요 #4</span>
+            <span class="imp-title">압력 데이터 갱신 시 3D 재시도 폭주 위험 제거 (<code>useEffect</code> 분리)</span>
+          </div>
+          <div class="imp-grid">
+            <div class="imp-box">
+              <div class="imp-box-title">❓ 무엇이 문제인가요? (쉬운 설명)</div>
+              현재 <code>useEffect</code>에 압력(%)·상태 값이 한꺼번에 들어 있어, 값이 바뀔 때마다 뱅크 등록을 지웠다가 다시 넣습니다. 만약 PLC 재연결 등으로 11개 뱅크가 동시에 갱신되면 순간 등록 수가 <code>0개 → 1개</code>가 되면서 시스템이 <b>"메뉴에서 방금 돌아왔구나!"</b>로 착각해 폴백 대기 타이머를 무시하고 3D 재시도를 폭주시킬 수 있습니다.
+            </div>
+            <div class="imp-box">
+              <div class="imp-box-title">✅ 어떻게 개선하나요?</div>
+              ① <b>화면 열림/닫힘(마운트/언마운트)</b> 전용 <code>useEffect(..., [])</code>와 ② <b>압력·상태 숫자 갱신</b> 전용 <code>useEffect</code>를 분리합니다. 숫자가 바뀌어도 등록 목록이 지워지지 않아 훨씬 안정적입니다.
+            </div>
+          </div>
+          <details>
+            <summary>🔧 개발자용 코드 위치 보기</summary>
+            <ul>
+              <li><code>src/components/dashboard/ThreeBankAssemblyCanvas.tsx</code> — 2099~2161행</li>
+              <li><code>src/components/dashboard/ThreeCylinderCanvas.tsx</code> — 820~865행</li>
+            </ul>
+          </details>
+        </div>
+
+        <!-- 개선 5 -->
+        <div class="imp-card p2" data-prio="p2">
+          <div class="imp-head">
+            <span class="pill pill-warn">🟠 중요 #5</span>
+            <span class="imp-title">인터넷 없는 현장 미니PC의 긴급 음성 경보 지연(8~10초) 해결</span>
+          </div>
+          <div class="imp-grid">
+            <div class="imp-box">
+              <div class="imp-box-title">❓ 무엇이 문제인가요? (쉬운 설명)</div>
+              "질소 B통 압력이 0 바입니다" 같은 긴급 상황에서, 인터넷이 안 되는 현장 미니PC가 외부 AI 성우 서버 응답을 <b>8~10초 기다리다 503 실패</b>한 뒤에야 PC 내장 음성으로 말합니다. 안전 관제에서 경보 지연은 꼭 고쳐야 합니다.
+            </div>
+            <div class="imp-box">
+              <div class="imp-box-title">✅ 어떻게 개선하나요?</div>
+              외부 TTS가 한 번 실패하면 일정 시간(예: 5분) 동안은 외부 접속을 기다리지 않고 <b>즉시(0초 지연) 로컬 한국어 음성</b>으로 방송하도록 서버·클라이언트에 오프라인 쿨다운(및 환경변수 옵션)을 추가합니다.
+            </div>
+          </div>
+          <details>
+            <summary>🔧 개발자용 코드 위치 보기</summary>
+            <ul>
+              <li><code>src/app/api/tts/route.ts</code> — 외부 3단계 TTS 호출부 (145~214행)</li>
+              <li><code>src/components/dashboard/types.ts</code> — <code>speakKoreanAlarm()</code> (675~704행)</li>
+            </ul>
+          </details>
+        </div>
+
+        <!-- 개선 6 -->
+        <div class="imp-card p3" data-prio="p3">
+          <div class="imp-head">
+            <span class="pill pill-primary">🔵 정리 #6</span>
+            <span class="imp-title">콘솔 노이즈 제거(<code>THREE.Clock</code> · <code>favicon.ico</code>) &amp; 실린더 모듈 동기화</span>
+          </div>
+          <div class="imp-grid">
+            <div class="imp-box">
+              <div class="imp-box-title">❓ 무엇이 문제인가요? (쉬운 설명)</div>
+              ① 구버전 경고(<code>THREE.Clock deprecated</code>)가 콘솔에 반복 출력되어 진짜 중요한 로그를 가립니다.<br />
+              ② <code>favicon.ico 404</code> 빨간 에러가 매번 뜹니다.<br />
+              ③ 개별 실린더 화면(<code>ThreeCylinderCanvas</code>)에는 뱅크 화면과 달리 전환 로그(<code>logs()</code>)와 메뉴 복귀 즉시 3D 복귀가 빠져 있습니다.
+            </div>
+            <div class="imp-box">
+              <div class="imp-box-title">✅ 어떻게 개선하나요?</div>
+              ① <code>THREE.Clock</code>을 <code>performance.now()</code> 기반으로 교체해 경고 0건 달성.<br />
+              ② <code>src/app/icon.svg</code> 파비콘 추가해 404 제거.<br />
+              ③ <code>ThreeCylinderCanvas.tsx</code>도 동일하게 전환 로그·메뉴 복귀 기능 동기화 및 진단 리턴값 통일.
+            </div>
+          </div>
+          <details>
+            <summary>🔧 개발자용 코드 위치 보기</summary>
+            <ul>
+              <li><code>src/components/dashboard/ThreeBankAssemblyCanvas.tsx</code> (90, 301, 863, 1661~1691행)</li>
+              <li><code>src/components/dashboard/ThreeCylinderCanvas.tsx</code> (52, 101, 261, 612~631행)</li>
+              <li><code>src/app/icon.svg</code> (신규 추가)</li>
+            </ul>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. 다음 개선 진행 로드맵 -->
+    <section id="roadmap" class="card">
+      <div class="section-head">
+        <span class="section-badge">NEXT</span>
+        <h2>이후 코드 개선 진행 순서 (예정)</h2>
+      </div>
+      <div class="callout callout-info">
+        <b>📌 이 보고서를 검토하신 뒤 말씀해 주시면 아래 순서대로 안전하게 코드 개선 및 검증을 진행하겠습니다.</b>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width: 10%;">단계</th>
+              <th style="width: 32%;">작업 내용</th>
+              <th>검증 방법</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><b>1단계</b></td>
+              <td><code>webglGuard.ts</code> 대기 시간 조정 + 단위 테스트 보강</td>
+              <td><code>npm test</code> (기존 + 신규 케이스 100% 통과)</td>
+            </tr>
+            <tr>
+              <td><b>2단계</b></td>
+              <td><code>ThreeBankAssemblyCanvas.tsx</code> &amp; <code>ThreeCylinderCanvas.tsx</code><br />(dispose 안전화, readback 주기 완화, Color 재사용, useEffect 분리, Clock 제거)</td>
+              <td>TypeScript 타입 체크 + <code>npm run build</code></td>
+            </tr>
+            <tr>
+              <td><b>3단계</b></td>
+              <td>폐쇄망 <code>/api/tts</code> 오프라인 쿨다운 + 즉시 로컬 음성 폴백 + 파비콘 추가</td>
+              <td>오프라인 실패 시 지연 없음 &amp; 콘솔 404/503 제거 확인</td>
+            </tr>
+            <tr>
+              <td><b>4단계</b></td>
+              <td>버전 안내 문구 업데이트 및 GitHub 커밋/푸시 준비</td>
+              <td>변경 diff 최종 점검 후 반영</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <div class="footer">
+      ACSC 22채널 특수가스 스마트 관제 시스템 (22ch-PLC) · 미니PC 2D/3D 복구 로그 분석 보고서 · 오프라인 단독 열람 가능 HTML
+    </div>
+  </div>
+
+  <script>
+    function toggleTheme() {
+      const isDark = document.body.classList.toggle("dark");
+      document.getElementById("themeBtn").textContent = isDark ? "☀️ 라이트 모드" : "🌙 다크 모드";
+      try { localStorage.setItem("acsc_report_theme", isDark ? "dark" : "light"); } catch (e) {}
+    }
+
+    function filterImp(prio, btn) {
+      document.querySelectorAll(".filter-btn").forEach(function (b) { b.classList.remove("active"); });
+      btn.classList.add("active");
+      document.querySelectorAll(".imp-card").forEach(function (card) {
+        card.style.display = (prio === "all" || card.dataset.prio === prio) ? "" : "none";
+      });
+    }
+
+    (function initTheme() {
+      try {
+        if (localStorage.getItem("acsc_report_theme") === "dark") {
+          document.body.classList.add("dark");
+          document.getElementById("themeBtn").textContent = "☀️ 라이트 모드";
+        }
+      } catch (e) {}
+    })();
+  </script>
+</body>
+</html>
