@@ -349,8 +349,17 @@ export default function SimpleMonitorView({
       : "";
 
     const activeOpStatus = getCylinderOperationStatus(activeCh, depletionAlarmMode);
-    const gasShortCode = getDisplayGasName(chA, "EN");
-    const gasKoreanName = getDisplayGasName(chA, langMode);
+    const rawShortCode = (getDisplayGasName(chA, "EN") || chA.gasCode || "").trim();
+    const baseShortCode = rawShortCode.replace(/\s*\([^)]*\)\s*$/, "").trim();
+    const gasShortCode =
+      baseShortCode.toUpperCase() === "MIX"
+        ? "Mix"
+        : baseShortCode.toUpperCase() === "AR"
+          ? "Ar"
+          : baseShortCode.toUpperCase() === "HE"
+            ? "He"
+            : baseShortCode;
+    const gasKoreanName = getDisplayGasName(chA, langMode).replace(/\(n5\)/g, "(N5)");
 
     const replaceSideLabel =
       isAAlert && isBAlert ? "좌·우(A/B)" : isAAlert ? "좌측 A" : isBAlert ? "우측 B" : "";

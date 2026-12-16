@@ -203,6 +203,10 @@ export default function Dashboard24() {
   const [wsConnected, setWsConnected] = useState(false);
   // 처음 실행/부팅/재시작 시 가상 데이터는 무조건 OFF로 초기화
   const [virtualDataEnabled, setVirtualDataEnabled] = useState(false);
+  const [isHttpsDemo, setIsHttpsDemo] = useState(false);
+  useEffect(() => {
+    setIsHttpsDemo(window.location.protocol === "https:");
+  }, []);
   const [controllerConfigs, setControllerConfigs] = useState<
     Record<string, ControllerParamValues>
   >({});
@@ -937,6 +941,10 @@ export default function Dashboard24() {
   const isMockPlc = Boolean(diagnostics.isMockPlc) || diagnostics.plcIp === "127.0.0.1";
   // 모의 PLC이면서 가상데이터 OFF → 모의 PLC 수신이 차단된 '실측대기' 상태
   const isMockBlocked = isMockPlc && !virtualDataEnabled;
+  // 현장 실행(실물 PLC 연결 또는 로컬 HTTP 브릿지 대기) 시에는 상단 헤더의 '가상데이터 ON/OFF' 버튼을 숨겨
+  // 현장 작업자 혼동 및 오조작을 방지합니다. (모의 PLC 127.0.0.1 또는 HTTPS 클라우드 데모에서만 상단 노출)
+  const showHeaderVirtualToggle =
+    (wsConnected && isMockPlc) || (!wsConnected && isHttpsDemo);
   const selectedChannel =
     channels.find((c) => c.id === selectedChannelId) || null;
 
@@ -1104,7 +1112,9 @@ export default function Dashboard24() {
             isUnlocked={isUnlocked}
             floorplanBg={floorplanBg}
             virtualDataEnabled={virtualDataEnabled}
-            onToggleVirtualData={handleToggleVirtualData}
+            onToggleVirtualData={
+              showHeaderVirtualToggle ? handleToggleVirtualData : undefined
+            }
             onSyncFloorplan={(payload) => {
               if (payload.floorplan_bg !== undefined) {
                 setFloorplanBg(payload.floorplan_bg);
@@ -1331,7 +1341,9 @@ export default function Dashboard24() {
             faultCount={faultCount}
             wsConnected={wsConnected}
             virtualDataEnabled={virtualDataEnabled}
-            onToggleVirtualData={handleToggleVirtualData}
+            onToggleVirtualData={
+              showHeaderVirtualToggle ? handleToggleVirtualData : undefined
+            }
           />
 
           <main className="mx-auto max-w-[2560px] px-4 pt-4">
@@ -1666,7 +1678,9 @@ export default function Dashboard24() {
                 isUnlocked={isUnlocked}
                 floorplanBg={floorplanBg}
                 virtualDataEnabled={virtualDataEnabled}
-                onToggleVirtualData={handleToggleVirtualData}
+                onToggleVirtualData={
+                  showHeaderVirtualToggle ? handleToggleVirtualData : undefined
+                }
                 onSyncFloorplan={(payload) => {
                   if (payload.floorplan_bg !== undefined) {
                     setFloorplanBg(payload.floorplan_bg);

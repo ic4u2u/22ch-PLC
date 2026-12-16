@@ -100,7 +100,7 @@ const GAS_LIST = [
     pinBY: 43,
   },
   {
-    name: "수소(n5)",
+    name: "수소(N5)",
     engName: "H2(N5)",
     code: "H2(N5)",
     color: "#eab308",

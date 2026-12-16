@@ -97,9 +97,9 @@ interface SharedAssemblyEngine {
 const RENDER_W = 280;
 const RENDER_H = 260;
 
-// 카메라 프레이밍(0 ~ 4.45 units) — 실린더·레귤레이터·출구 배관이 캔버스 안에 잘리지 않고 꽉 차도록 정렬
-const CAM_Y = 2.22;
-const CAM_Z = 8.04;
+// 카메라 프레이밍 — 실린더 하단 받침대 원·레귤레이터·출구 배관이 캔버스 안에 잘리지 않고 여유 있게 담기도록 정렬
+const CAM_Y = 2.18;
+const CAM_Z = 8.55;
 const CAM_FOV = 31;
 const PX_PER_UNIT = RENDER_H / 2 / (CAM_Z * Math.tan((CAM_FOV * Math.PI) / 360));
 
@@ -350,20 +350,33 @@ function buildCylinderRig(scene: THREE.Scene, xOffset: number): CylinderRig {
   fillMesh.position.y = CYL_BODY_BOTTOM + 0.02 + 0.5;
   group.add(fillMesh);
 
-  // 하단 바닥 링
+  // 하단 원형 받침대 (메탈 베이스 플레이트 + 매끄러운 발광 림 링)
+  const baseDisc = new THREE.Mesh(
+    new THREE.CylinderGeometry(CYL_R + 0.045, CYL_R + 0.07, 0.045, 48),
+    new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      emissive: 0x0f172a,
+      emissiveIntensity: 0.35,
+      metalness: 0.78,
+      roughness: 0.28,
+    })
+  );
+  baseDisc.position.y = CYL_BODY_BOTTOM - 0.022;
+  group.add(baseDisc);
+
   const ringMat = new THREE.MeshStandardMaterial({
     color: 0x38bdf8,
     emissive: 0x38bdf8,
-    emissiveIntensity: 0.65,
-    roughness: 0.3,
-    metalness: 0.5,
+    emissiveIntensity: 0.6,
+    roughness: 0.25,
+    metalness: 0.55,
   });
   const ringMesh = new THREE.Mesh(
-    new THREE.TorusGeometry(CYL_R + 0.04, 0.05, 12, 36),
+    new THREE.TorusGeometry(CYL_R + 0.045, 0.026, 20, 64),
     ringMat
   );
   ringMesh.rotation.x = Math.PI / 2;
-  ringMesh.position.y = CYL_BODY_BOTTOM - 0.01;
+  ringMesh.position.y = CYL_BODY_BOTTOM - 0.002;
   group.add(ringMesh);
 
   // 상단 넥 & 황동 밸브 바디
