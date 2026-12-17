@@ -62,6 +62,9 @@ export type FallbackReason = "init_failed" | "context_lost" | "blank_frames";
 /** 화면 모드 전환 방향 */
 export type TransitionDirection = "3d->2d" | "2d->3d";
 
+/** 전환 유발 출처 (실제 운영 중 발생 vs 수동 진단 테스트) */
+export type TransitionSource = "runtime" | "manual_test";
+
 /** 3D ↔ 2D 전환 1건의 기록 */
 export interface TransitionEvent {
   /** 전환 방향 (3d->2d 폴백 / 2d->3d 복귀) */
@@ -74,7 +77,12 @@ export interface TransitionEvent {
   durationMs: number;
   /** 이번 복귀 전까지 폴백 상태에서 실패한 3D 재시도 횟수 (3d->2d 이면 0) */
   retryCount: number;
+  /** 전환 출처 (runtime: 실제 운전, manual_test: 콘솔 진단 테스트) */
+  source?: TransitionSource;
 }
+
+/** 3D 재생성 시도 결과 (boolean 또는 상세 객체) */
+export type RebuildOutcome = boolean | { ok: boolean; blocked?: boolean };
 
 /** 한 프레임의 상태 관측값 */
 export interface FrameSample {
@@ -98,6 +106,12 @@ export interface GuardSnapshot {
   fallbackReason: FallbackReason | null;
   /** 기록된 전환 건수 (최근 100건 유지) */
   transitions: number;
+  /** 컨텍스트 손실 감지 후 대기 경과 시간(ms, 대기 중 아니면 0) */
+  lostWaitMs: number;
+  /** 2D 폴백 상태에서 다음 3D 복귀 재시도까지 남은 시간(ms, 3D 모드면 0) */
+  nextRetryInMs: number;
+  /** 브라우저(Chromium) WebGL 차단 정책이 의심되는 상태인가 */
+  blockedSuspected: boolean;
 }
 
 export class WebGLViewGuard {
@@ -126,12 +140,19 @@ export class WebGLViewGuard {
   private fallbackReason: FallbackReason | null = null;
   /** 이번 이상 상황의 사유 (폴백 진입 시 기록) */
   private problemReason: FallbackReason = "blank_frames";
+  private problemSource: TransitionSource = "runtime";
+  private blockedSuspected = false;
   private readonly onTransition?: (event: TransitionEvent) => void;
 
   constructor(options: WebGLGuardOptions = {}) {
     const { onTransition, ...rest } = options;
     this.options = { ...DEFAULTS, ...rest };
     this.onTransition = onTransition;
+  }
+
+  /** 다음 전환(또는 현재 진행 중인 손실/폴백)의 출처를 수동 테스트로 태깅 */
+  markNextSource(source: TransitionSource): void {
+    this.problemSource = source;
   }
 
   /** 기록된 전환 이력 사본 (현장 진단·콘솔 조회용) */
@@ -176,6 +197,7 @@ export class WebGLViewGuard {
         reason: "init_failed",
         durationMs: 0,
         retryCount: 0,
+        source: this.problemSource,
       });
     }
   }
@@ -224,35 +246,47 @@ export class WebGLViewGuard {
   }
 
   /** 3D 재생성 시도 결과 (일반 경로) */
-  onRebuildResult(now: number, ok: boolean): GuardDirective {
+  onRebuildResult(now: number, outcome: RebuildOutcome): GuardDirective {
+    const ok = typeof outcome === "boolean" ? outcome : outcome.ok;
+    const blocked = typeof outcome === "boolean" ? false : Boolean(outcome.blocked);
     if (ok) {
       const directive = this.markHealthy(now);
       this.lastDirective = directive;
       return directive;
     }
-    const directive = this.enterFallback(now);
+    if (blocked) this.blockedSuspected = true;
+    const directive = this.enterFallback(now, blocked);
     this.lastDirective = directive;
     return directive;
   }
 
   /** 3D 재생성 시도 결과 (폴백 상태에서의 주기적 재시도) */
-  onRetryResult(now: number, ok: boolean): GuardDirective {
+  onRetryResult(now: number, outcome: RebuildOutcome): GuardDirective {
+    const ok = typeof outcome === "boolean" ? outcome : outcome.ok;
+    const blocked = typeof outcome === "boolean" ? false : Boolean(outcome.blocked);
     if (ok) {
       const directive = this.markHealthy(now);
       this.lastDirective = directive;
       return directive;
     }
+    if (blocked) this.blockedSuspected = true;
     this.retryCount += 1;
-    const wait = Math.min(
-      this.options.maxRecoverIntervalMs,
-      this.options.recoverIntervalMs * Math.pow(2, Math.min(this.retryCount, 3))
-    );
+    const wait = this.blockedSuspected
+      ? this.options.maxRecoverIntervalMs
+      : Math.min(
+          this.options.maxRecoverIntervalMs,
+          this.options.recoverIntervalMs * Math.pow(2, Math.min(this.retryCount, 3))
+        );
     this.nextRetryAt = now + wait;
     this.lastDirective = "fallback";
     return "fallback";
   }
 
-  snapshot(): GuardSnapshot {
+  snapshot(now: number = typeof performance !== "undefined" ? performance.now() : 0): GuardSnapshot {
+    const lostWaitMs =
+      this.mode === "3d" && this.lostAt !== null ? Math.max(0, Math.round(now - this.lostAt)) : 0;
+    const nextRetryInMs =
+      this.mode === "2d" && this.nextRetryAt > 0 ? Math.max(0, Math.round(this.nextRetryAt - now)) : 0;
     return {
       mode: this.mode,
       blankChecks: this.blankChecks,
@@ -264,6 +298,9 @@ export class WebGLViewGuard {
       fallbackSince: this.fallbackSince,
       fallbackReason: this.fallbackReason,
       transitions: this.transitionHistory.length,
+      lostWaitMs,
+      nextRetryInMs,
+      blockedSuspected: this.blockedSuspected,
     };
   }
 
@@ -276,9 +313,10 @@ export class WebGLViewGuard {
     return "rebuild";
   }
 
-  private enterFallback(now: number): GuardDirective {
+  private enterFallback(now: number, blocked = false): GuardDirective {
     const was3D = this.mode !== "2d";
     const reason = this.problemReason;
+    const source = this.problemSource;
     this.mode = "2d";
     this.blankChecks = 0;
     this.lostAt = null;
@@ -286,7 +324,9 @@ export class WebGLViewGuard {
     this.retryCount = 0;
     this.fallbackSince = now;
     this.fallbackReason = reason;
-    this.nextRetryAt = now + this.options.recoverIntervalMs;
+    if (blocked) this.blockedSuspected = true;
+    this.nextRetryAt =
+      now + (this.blockedSuspected ? this.options.maxRecoverIntervalMs : this.options.recoverIntervalMs);
     this.fallbacks += 1;
     if (was3D) {
       this.emitTransition({
@@ -295,6 +335,7 @@ export class WebGLViewGuard {
         reason,
         durationMs: 0,
         retryCount: 0,
+        source,
       });
     }
     return "fallback";
@@ -304,6 +345,7 @@ export class WebGLViewGuard {
     const wasFallback = this.mode === "2d";
     const since = this.fallbackSince;
     const reason = this.fallbackReason ?? this.problemReason;
+    const source = this.problemSource;
     const failedRetries = this.retryCount;
     this.mode = "3d";
     this.blankChecks = 0;
@@ -312,6 +354,8 @@ export class WebGLViewGuard {
     this.retryCount = 0;
     this.nextRetryAt = 0;
     this.fallbackSince = null;
+    this.blockedSuspected = false;
+    this.problemSource = "runtime";
     if (wasFallback) {
       this.recoveries += 1;
       this.emitTransition({
@@ -320,6 +364,7 @@ export class WebGLViewGuard {
         reason,
         durationMs: since === null ? 0 : Math.max(0, now - since),
         retryCount: failedRetries,
+        source,
       });
     }
     return "draw";

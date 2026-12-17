@@ -30,12 +30,12 @@ if "%BROWSER_EXE%"=="" (
 )
 
 :: 3. 모니터 1 (HDMI 주 모니터: 좌표 0,0) - 상황실 조작 대시보드 전체화면 Kiosk 실행
-start "" "%BROWSER_EXE%" --new-window --kiosk "http://localhost:3000/?view=control" --window-position=0,0 --user-data-dir="%TEMP%\acsc_kiosk_mon1" --autoplay-policy=no-user-gesture-required
+start "" "%BROWSER_EXE%" --new-window --kiosk "http://localhost:3000/?view=control" --window-position=0,0 --user-data-dir="%TEMP%\acsc_kiosk_mon1" --autoplay-policy=no-user-gesture-required --ignore-gpu-blocklist --disable-backgrounding-occluded-windows --disable-renderer-backgrounding
 
 timeout /t 2 /nobreak >nul
 
 :: 4. 모니터 2 (DP 보조 대형 TV: 좌표 1920,0) - 대형 전광판 뷰 전체화면 Kiosk 실행
-start "" "%BROWSER_EXE%" --new-window --kiosk "http://localhost:3000/?view=wallboard" --window-position=1920,0 --user-data-dir="%TEMP%\acsc_kiosk_mon2" --autoplay-policy=no-user-gesture-required
+start "" "%BROWSER_EXE%" --new-window --kiosk "http://localhost:3000/?view=wallboard" --window-position=1920,0 --user-data-dir="%TEMP%\acsc_kiosk_mon2" --autoplay-policy=no-user-gesture-required --ignore-gpu-blocklist --disable-backgrounding-occluded-windows --disable-renderer-backgrounding
 
 echo [완료] 듀얼 모니터 Kiosk 창이 각각 모니터 1(0,0)과 모니터 2(1920,0)에 배치되었습니다.
 exit /b 0

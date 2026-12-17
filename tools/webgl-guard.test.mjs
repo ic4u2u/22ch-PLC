@@ -284,6 +284,38 @@ try {
     assert.strictEqual(isCanvasBlank(null, null), false);
   });
 
+  test("차단 감지형 백오프: blocked=true 이면 30초 상한 간격으로 바로 대기", () => {
+    const g = new WebGLViewGuard();
+    g.observe(1000, lost);
+    g.observe(4500, lost);
+    assert.strictEqual(g.onRebuildResult(4600, { ok: false, blocked: true }), "fallback");
+    const snap1 = g.snapshot(4600);
+    assert.strictEqual(snap1.blockedSuspected, true);
+    assert.strictEqual(snap1.nextRetryInMs, 30000);
+    assert.strictEqual(g.shouldRetry3D(34599), false);
+    assert.strictEqual(g.shouldRetry3D(34600), true);
+    g.onRetryResult(34600, { ok: false, blocked: true });
+    assert.strictEqual(g.snapshot(34600).nextRetryInMs, 30000);
+    assert.strictEqual(g.onRetryResult(64600, { ok: true }), "draw");
+    assert.strictEqual(g.snapshot(64600).blockedSuspected, false);
+  });
+
+  test("스냅샷 진단: lostWaitMs 및 수동 테스트 출처(manual_test) 태깅·초기화", () => {
+    const g = new WebGLViewGuard();
+    g.markNextSource("manual_test");
+    assert.strictEqual(g.observe(1000, lost), "hold");
+    assert.strictEqual(g.snapshot(2500).lostWaitMs, 1500);
+    assert.strictEqual(g.observe(4500, lost), "rebuild");
+    assert.strictEqual(g.onRebuildResult(4600, false), "fallback");
+    assert.strictEqual(g.onRetryResult(9600, true), "draw");
+    const logs = g.transitions();
+    assert.strictEqual(logs[0].source, "manual_test");
+    assert.strictEqual(logs[1].source, "manual_test");
+    // 복귀 후 다음 실제 운전 장애는 runtime으로 초기화되어야 함
+    g.startInFallback(20000);
+    assert.strictEqual(g.transitions()[2].source, "runtime");
+  });
+
   console.log(`webglGuard 테스트: 통과 ${passed}건 / 실패 ${failed.length}건`);
   if (failed.length) {
     for (const f of failed) console.error("  ✗ " + f);

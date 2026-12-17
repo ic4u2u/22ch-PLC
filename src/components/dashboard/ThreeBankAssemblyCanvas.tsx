@@ -21,7 +21,8 @@ import {
   getCylinderOperationStatus,
   getPressurePercent,
 } from "./types";
-import { FallbackReason, GuardDirective, TransitionEvent, WebGLViewGuard, isCanvasBlank } from "./webglGuard";
+import { GuardDirective, WebGLViewGuard, isCanvasBlank } from "./webglGuard";
+import { createSafeWebGLRenderer, createWatchdogLogger } from "./webglWatchdogHelper";
 
 interface BankAssemblyInstance {
   id: number;
@@ -122,13 +123,23 @@ const REG_H = 0.84;
 let engine: SharedAssemblyEngine | null = null;
 let instanceSeq = 1;
 
+// ── 3D ↔ 2D 전환 로그 (현장 진단용) ──────────────────────────────────────────
+// 전환이 일어날 때마다 ① 콘솔 ② localStorage(최근 100건) ③ 감사로그 서버(있으면)에 남깁니다.
+const watchdogLogger = createWatchdogLogger({
+  storageKey: "acsc_3d_watchdog_logs",
+  consoleTag: "3D-Watchdog",
+  auditTarget: "BANK-01~11",
+});
+
 // ── 3D 자동 복구 판정기 · 렌더 루프 상태 ─────────────────────────────────────
 // 일시적인 빈 화면·컨텍스트 손실을 곧바로 2D 폴백으로 확정하지 않고,
 // 연속 확인 → 3D 재생성 → 그래도 안 되면 2D 폴백(5초→10초→20초→30초 간격으로 3D 복귀 재시도) 순서로 처리합니다.
-const guard = new WebGLViewGuard({ onTransition: recordTransitionLog });
+const guard = new WebGLViewGuard({ onTransition: watchdogLogger.recordTransition });
 const BLANK_PROBE_INTERVAL_MS = 1000; // 정상 운전 중 1초 1회만 GPU→CPU readback 검사 (장시간 GPU 부하 1/30 경감)
 const BLANK_CONFIRM_INTERVAL_MS = 250; // 블랭크 의심 중에는 빠르게 재확인
 let lastBlankProbeAt = 0;
+let lastIdleDrawAt = 0; // 정지(비공급) 상태 스로틀 기준 시각
+let forceDirtyRender = true; // 인스턴스 상태 변경 시 즉시 다시 그리기
 const tmpColA = new THREE.Color();
 const tmpColB = new THREE.Color();
 let rafId: number | null = null;
@@ -137,144 +148,10 @@ let scratchCtx: CanvasRenderingContext2D | null = null;
 let previewCanvas: HTMLCanvasElement | null = null;
 let previewCtx: CanvasRenderingContext2D | null = null;
 let visibilityHooked = false;
-let buildFailures = 0; // 3D 렌더러 생성 실패 누적(현장 진단용)
+let totalBuildFailures = 0; // 3D 렌더러 생성 실패 누적(현장 진단용)
+let consecutiveBuildFailures = 0; // 최근 복귀 성공 이후 연속 생성 실패 횟수
+let lastBuildBlocked = false; // 직전 buildSharedEngine 실패가 브라우저 차단인지 여부
 let debugExposed = false; // 현장 진단용 window.__acsc3dBank 노출 여부
-
-// ── 3D ↔ 2D 전환 로그 (현장 진단용) ──────────────────────────────────────────
-// 전환이 일어날 때마다 ① 콘솔 ② localStorage(최근 100건) ③ 감사로그 서버(있으면)에 남깁니다.
-const TRANSITION_LOG_KEY = "acsc_3d_watchdog_logs";
-const TRANSITION_LOG_LIMIT = 100;
-
-interface TransitionLogEntry {
-  /** 기록 시각 (KST "YYYY-MM-DD HH:mm:ss") */
-  ts: string;
-  /** 전환 방향 (3d->2d | 2d->3d) */
-  direction: string;
-  /** 사유 코드 (init_failed | context_lost | blank_frames) */
-  reason: string;
-  /** 사유 한글 설명 */
-  reasonText: string;
-  /** 2D → 3D 복귀 소요 시간 (ms, 3d->2d 는 0) */
-  durationMs: number;
-  /** 복귀 전까지 실패한 3D 재시도 횟수 */
-  retryCount: number;
-}
-
-const REASON_TEXT: Record<FallbackReason, string> = {
-  init_failed: "WebGL 초기화 실패",
-  context_lost: "WebGL 컨텍스트 손실",
-  blank_frames: "렌더 프레임 공백(빈 화면)",
-};
-
-let transitionLogs: TransitionLogEntry[] = [];
-let transitionLogLoaded = false;
-
-/** KST 기준 "YYYY-MM-DD HH:mm:ss" 시각 문자열 */
-function kstTimeStamp(ms: number): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Seoul",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(new Date(ms));
-  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "00";
-  return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}:${get("second")}`;
-}
-
-/** localStorage 에 저장된 전환 로그를 한 번만 읽어온다 */
-function loadTransitionLogs(): TransitionLogEntry[] {
-  if (transitionLogLoaded) return transitionLogs;
-  transitionLogLoaded = true;
-  if (typeof window === "undefined") return transitionLogs;
-  try {
-    const raw = window.localStorage.getItem(TRANSITION_LOG_KEY);
-    const parsed = raw ? JSON.parse(raw) : null;
-    if (Array.isArray(parsed)) {
-      transitionLogs = parsed.filter((e) => e && typeof e === "object").slice(-TRANSITION_LOG_LIMIT);
-    }
-  } catch {
-    // 저장된 로그를 읽지 못하면 빈 목록으로 새로 시작 (3D 표시에는 영향 없음)
-  }
-  return transitionLogs;
-}
-
-function persistTransitionLogs(): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(TRANSITION_LOG_KEY, JSON.stringify(transitionLogs));
-  } catch {
-    // 저장 공간 부족·사생활 보호 모드 등 저장 실패는 무시 (콘솔·서버 기록은 유지)
-  }
-}
-
-/**
- * 전환 로그를 서버 감사로그(POST /api/audit)로도 보낸다.
- *  · 현장 미니PC(브릿지 서버 4000)에서만 의미가 있으므로 http 로 열린 화면에서만 전송한다.
- *  · Vercel(https)·오프라인·서버 미기동 환경에서는 조용히 실패한다(화면 동작에 영향 없음).
- */
-function postTransitionAudit(entry: TransitionLogEntry): void {
-  if (typeof window === "undefined") return;
-  if (window.location.protocol !== "http:") return;
-  const detail =
-    entry.direction === "3d->2d"
-      ? `3D→2D 폴백 · 사유=${entry.reason}(${entry.reasonText}) · ${entry.ts}`
-      : `2D→3D 복귀 · ${(entry.durationMs / 1000).toFixed(1)}초 소요 · 재시도 ${entry.retryCount}회 · ${entry.ts}`;
-  try {
-    void fetch(`http://${window.location.hostname}:4000/api/audit`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        actor: "3D-WATCHDOG",
-        action_type: entry.direction === "3d->2d" ? "3D_FALLBACK" : "3D_RECOVER",
-        target: "BANK-01~11",
-        detail,
-      }),
-    }).catch(() => {
-      // 서버 미기동(Vercel·오프라인) — 조용히 무시
-    });
-  } catch {
-    // fetch 자체가 막힌 환경도 조용히 무시
-  }
-}
-
-/** 판정기의 전환 콜백 — 콘솔·localStorage·감사로그에 남긴다 */
-function recordTransitionLog(event: TransitionEvent): void {
-  const entry: TransitionLogEntry = {
-    ts: kstTimeStamp(Date.now()),
-    direction: event.direction,
-    reason: event.reason,
-    reasonText: REASON_TEXT[event.reason] ?? event.reason,
-    durationMs: Math.round(event.durationMs),
-    retryCount: event.retryCount,
-  };
-
-  loadTransitionLogs();
-  transitionLogs.push(entry);
-  if (transitionLogs.length > TRANSITION_LOG_LIMIT) {
-    transitionLogs = transitionLogs.slice(-TRANSITION_LOG_LIMIT);
-  }
-  persistTransitionLogs();
-
-  try {
-    if (entry.direction === "3d->2d") {
-      console.info(
-        `[3D-Watchdog] ${entry.ts} 3D → 2D 폴백 · 사유=${entry.reason}(${entry.reasonText})`
-      );
-    } else {
-      console.info(
-        `[3D-Watchdog] ${entry.ts} 2D → 3D 복귀 · ${(entry.durationMs / 1000).toFixed(1)}초 · 재시도 ${entry.retryCount}회`
-      );
-    }
-  } catch {
-    // 콘솔 출력 실패는 무시
-  }
-
-  postTransitionAudit(entry);
-}
 
 function create2DFallbackEngine(): SharedAssemblyEngine {
   return {
@@ -424,25 +301,26 @@ function buildCylinderRig(scene: THREE.Scene, xOffset: number): CylinderRig {
   wheelMesh.position.y = CYL_BODY_BOTTOM + CYL_BODY_HEIGHT + CYL_R + 0.28;
   group.add(wheelMesh);
 
-  // 내부 기포 파티클 (공급 중일 때 상승)
+  // 내부 기포 파티클 (공급 중일 때 잔량 코어 외곽~가스 목까지 상승 — 90% 이상에서도 가려지지 않음)
   const particles: THREE.Mesh[] = [];
   const particleOffsets: { x: number; z: number; speed: number; phase: number }[] = [];
-  const bubbleGeo = new THREE.SphereGeometry(0.038, 10, 10);
+  const bubbleGeo = new THREE.SphereGeometry(0.042, 10, 10);
   const bubbleMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
-    opacity: 0.88,
+    opacity: 0.94,
   });
 
-  for (let i = 0; i < 6; i++) {
+  const bubbleCount = 8;
+  for (let i = 0; i < bubbleCount; i++) {
     const p = new THREE.Mesh(bubbleGeo, bubbleMat);
-    const angle = (i / 6) * Math.PI * 2;
-    const radius = 0.08 + (i % 3) * 0.07;
+    const angle = (i / bubbleCount) * Math.PI * 2;
+    const radius = CYL_R - 0.055 + (i % 2) * 0.015; // fillMesh(CYL_R-0.07) 바깥 ~ 외피(CYL_R) 안쪽
     particleOffsets.push({
       x: Math.cos(angle) * radius,
       z: Math.sin(angle) * radius,
-      speed: 0.22 + (i % 3) * 0.08,
-      phase: i / 6,
+      speed: 0.22 + (i % 3) * 0.07,
+      phase: i / bubbleCount,
     });
     group.add(p);
     particles.push(p);
@@ -465,15 +343,12 @@ function buildSharedEngine(): SharedAssemblyEngine | null {
   if (typeof window === "undefined") return null;
 
   try {
-    const renderer = new THREE.WebGLRenderer({
-      alpha: true,
-      antialias: true,
-      preserveDrawingBuffer: true,
-      powerPreference: "default",
-    });
-    renderer.setSize(RENDER_W, RENDER_H, false);
-    renderer.setPixelRatio(1);
-    renderer.setClearColor(0x000000, 0);
+    const { renderer, blocked } = createSafeWebGLRenderer(RENDER_W, RENDER_H);
+    if (!renderer) {
+      lastBuildBlocked = blocked;
+      return null;
+    }
+    lastBuildBlocked = false;
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(CAM_FOV, RENDER_W / RENDER_H, 0.1, 40);
@@ -1006,8 +881,9 @@ function updateCylinderRig(
     rig.wheelMat.emissiveIntensity = 0.2;
   }
 
-  // 기포 파티클: 공급중일 때만 아래->위로 상승
-  const maxY = CYL_BODY_BOTTOM + CYL_BODY_HEIGHT - 0.06;
+  // 기포 파티클: 공급중일 때만 아래->가스 목(neck)까지 상승 (상단 돔 구간은 곡면을 따라 중앙으로 수렴)
+  const domeBaseY = CYL_BODY_BOTTOM + CYL_BODY_HEIGHT;
+  const maxY = domeBaseY + CYL_R - 0.02;
   const minY = CYL_BODY_BOTTOM + 0.1;
   rig.particles.forEach((p, idx) => {
     if (!isOpen) {
@@ -1017,7 +893,12 @@ function updateCylinderRig(
     p.visible = true;
     const off = rig.particleOffsets[idx];
     const progress = (animTime * off.speed + off.phase) % 1;
-    p.position.set(off.x, minY + progress * (maxY - minY), off.z);
+    const y = minY + progress * (maxY - minY);
+    const converge =
+      y > domeBaseY
+        ? Math.max(0.14, Math.sqrt(Math.max(0, 1 - Math.pow((y - domeBaseY) / CYL_R, 2))))
+        : 1;
+    p.position.set(off.x * converge, y, off.z * converge);
     const scale = 0.75 + Math.sin(progress * Math.PI) * 0.55;
     p.scale.setScalar(scale);
   });
@@ -1601,7 +1482,8 @@ function rebuildSharedEngine(): SharedAssemblyEngine | null {
 
   const rebuilt = buildSharedEngine();
   if (!rebuilt) {
-    buildFailures += 1;
+    totalBuildFailures += 1;
+    consecutiveBuildFailures += 1;
     const fallback = create2DFallbackEngine();
     fallback.instances = savedInstances;
     fallback.animTime = savedAnimTime;
@@ -1640,8 +1522,14 @@ function attempt3DRestore(now: number) {
   const wasFallback = guard.mode === "2d";
   const rebuilt = rebuildSharedEngine();
   const ok = verify3DFrame(rebuilt);
-  if (wasFallback) guard.onRetryResult(now, ok);
-  else guard.onRebuildResult(now, ok);
+  if (ok) {
+    consecutiveBuildFailures = 0;
+    lastBuildBlocked = false;
+    forceDirtyRender = true;
+  }
+  const outcome = { ok, blocked: !ok && lastBuildBlocked };
+  if (wasFallback) guard.onRetryResult(now, outcome);
+  else guard.onRebuildResult(now, outcome);
 }
 
 function drawFallbackBoards(e: SharedAssemblyEngine | null) {
@@ -1670,6 +1558,7 @@ function ensureVisibilityHook() {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
     lastBlankProbeAt = 0;
+    forceDirtyRender = true;
     guard.onWake(performance.now());
     startRenderLoop();
   });
@@ -1680,7 +1569,9 @@ function getDebugStatus() {
     ...guard.snapshot(),
     instances: engine?.instances.size ?? 0,
     hasRenderer: Boolean(engine?.renderer),
-    buildFailures,
+    buildFailures: totalBuildFailures,
+    totalBuildFailures,
+    consecutiveBuildFailures,
   };
 }
 
@@ -1691,29 +1582,48 @@ function exposeDebugHandle() {
   (window as unknown as Record<string, unknown>).__acsc3dBank = {
     status: () => getDebugStatus(),
     rebuild: () => {
+      guard.markNextSource("manual_test");
       attempt3DRestore(performance.now());
       return getDebugStatus();
     },
+    /** Chromium 2분 차단을 유발하지 않고 3.5초 대기→2D 폴백→5초 복귀 워치독만 빠르게 검증 */
+    simulateLoss: () => {
+      const now = performance.now();
+      guard.markNextSource("manual_test");
+      if (engine) {
+        disposeEngine3D(engine);
+        engine.contextLost = true;
+        engine.contextLostAt = now;
+      }
+      guard.observe(now, { blank: true, lost: true });
+      return getDebugStatus();
+    },
+    /** 실제 브라우저 WebGL 컨텍스트 손실 유발 (주의: Chromium 정책으로 약 2분간 WebGL 생성 차단됨) */
     loseContext: () => {
+      const now = performance.now();
+      guard.markNextSource("manual_test");
       try {
+        console.info(
+          "[3D-Watchdog] [테스트] forceContextLoss() 호출 — Chromium 정책으로 약 120초간 WebGL 생성이 차단될 수 있습니다. 빠른 워치독 검증은 __acsc3dBank.simulateLoss()를 사용하세요."
+        );
         const gl = engine?.renderer?.getContext();
         if (gl && !gl.isContextLost()) {
           engine?.renderer?.forceContextLoss();
         }
+        if (engine) {
+          engine.contextLost = true;
+          engine.contextLostAt = now;
+        }
+        guard.observe(now, { blank: true, lost: true });
       } catch {
         // 컨텍스트 손실 시뮬레이션 실패는 무시
       }
       return getDebugStatus();
     },
     /** 3D ↔ 2D 전환 로그 (최신순 · localStorage 최근 100건) — 콘솔에서 __acsc3dBank.logs() */
-    logs: () => loadTransitionLogs().slice().reverse(),
+    logs: () => watchdogLogger.loadLogs().slice().reverse(),
     /** 저장된 전환 로그 비우기 */
-    clearLogs: () => {
-      loadTransitionLogs();
-      transitionLogs = [];
-      persistTransitionLogs();
-      return { ok: true, count: 0 };
-    },
+    clearLogs: () => watchdogLogger.clearLogs(),
     /** 판정기 메모리 전환 이력 (최근 20건, 오래된 것 → 최신) */
     transitions: () => guard.transitions().slice(-20),
   };
@@ -1750,6 +1660,22 @@ function renderTick() {
       if (directive === "rebuild") attempt3DRestore(now);
       return;
     }
+
+    // 공급중인 뱅크가 하나도 없고 상태 변경도 없다면 1초 간격(1fps)으로 스로틀해 미니PC GPU/CPU 부하 경감
+    let anyAnimating = false;
+    e.instances.forEach((inst) => {
+      if (
+        (inst.isAOpen && inst.opA === "NORMAL" && !inst.aUnavailable) ||
+        (inst.isBOpen && inst.opB === "NORMAL" && !inst.bUnavailable)
+      ) {
+        anyAnimating = true;
+      }
+    });
+    if (!anyAnimating && !forceDirtyRender && guard.blankChecks === 0 && now - lastIdleDrawAt < 1000) {
+      return;
+    }
+    forceDirtyRender = false;
+    lastIdleDrawAt = now;
 
     const {
       renderer,
@@ -2196,6 +2122,7 @@ export default function ThreeBankAssemblyCanvas({
     if (prevSize === 0 && eng.instances.size > 0 && guard.mode === "2d") {
       guard.onWake(performance.now());
     }
+    forceDirtyRender = true;
 
     startRenderLoop();
 
@@ -2211,6 +2138,7 @@ export default function ThreeBankAssemblyCanvas({
     const existing = engine?.instances.get(idRef.current);
     if (!existing) return;
     Object.assign(existing, latestPayloadRef.current);
+    forceDirtyRender = true;
   }, [
     gasColor,
     pctA,

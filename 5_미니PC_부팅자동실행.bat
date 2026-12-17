@@ -71,7 +71,7 @@ if exist "C:\Program Files\Google\Chrome\Application\chrome.exe" (
 if "%BROWSER_EXE%"=="" (
   start "" "http://localhost:3000"
 ) else (
-  start "" "%BROWSER_EXE%" --new-window --kiosk "http://localhost:3000" --autoplay-policy=no-user-gesture-required --user-data-dir="%TEMP%\acsc_kiosk_main"
+  start "" "%BROWSER_EXE%" --new-window --kiosk "http://localhost:3000" --autoplay-policy=no-user-gesture-required --ignore-gpu-blocklist --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --user-data-dir="%TEMP%\acsc_kiosk_main"
 )
 
 exit /b 0
