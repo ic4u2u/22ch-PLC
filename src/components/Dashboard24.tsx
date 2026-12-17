@@ -29,6 +29,7 @@ import {
   speakKoreanAlarm,
 } from "./dashboard/types";
 import { setGlobalBubbleSpeedMode } from "./dashboard/ThreeCylinderCanvas";
+import { setGlobalBankBubbleSpeedMode } from "./dashboard/ThreeBankAssemblyCanvas";
 import { kstNowString, toKstString } from "./dashboard/kstTime";
 import {
   INITIAL_ALERTS,
@@ -296,6 +297,7 @@ export default function Dashboard24() {
 
   useEffect(() => {
     setGlobalBubbleSpeedMode(bubbleSpeed);
+    setGlobalBankBubbleSpeedMode(bubbleSpeed);
   }, [bubbleSpeed]);
 
   useEffect(() => {

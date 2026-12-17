@@ -13,6 +13,7 @@
 import React, { useEffect, useRef } from "react";
 import * as THREE from "three";
 import {
+  BubbleSpeedMode,
   ChannelData,
   CylinderDisplayTone,
   CylinderOperationStatus,
@@ -89,6 +90,7 @@ interface SharedAssemblyEngine {
   instances: Map<number, BankAssemblyInstance>;
   frameCount: number;
   animTime: number;
+  bubbleTime: number;
   lastTickMs: number;
   contextLost: boolean;
   contextLostAt: number;
@@ -122,6 +124,11 @@ const REG_H = 0.84;
 
 let engine: SharedAssemblyEngine | null = null;
 let instanceSeq = 1;
+let globalBankBubbleSpeedMultiplier = 1.0;
+
+export function setGlobalBankBubbleSpeedMode(mode: BubbleSpeedMode) {
+  globalBankBubbleSpeedMultiplier = mode === "SLOW" ? 0.32 : 1.0;
+}
 
 // ── 3D ↔ 2D 전환 로그 (현장 진단용) ──────────────────────────────────────────
 // 전환이 일어날 때마다 ① 콘솔 ② localStorage(최근 100건) ③ 감사로그 서버(있으면)에 남깁니다.
@@ -180,6 +187,7 @@ function create2DFallbackEngine(): SharedAssemblyEngine {
     instances: new Map(),
     frameCount: 0,
     animTime: 0,
+    bubbleTime: 0,
     lastTickMs: 0,
     contextLost: false,
     contextLostAt: 0,
@@ -301,25 +309,26 @@ function buildCylinderRig(scene: THREE.Scene, xOffset: number): CylinderRig {
   wheelMesh.position.y = CYL_BODY_BOTTOM + CYL_BODY_HEIGHT + CYL_R + 0.28;
   group.add(wheelMesh);
 
-  // 내부 기포 파티클 (공급 중일 때 잔량 코어 외곽~가스 목까지 상승 — 90% 이상에서도 가려지지 않음)
+  // 내부 기포 파티클 (공급 중일 때 전면부 반구 + 잔량 코어 외곽~가스 목까지 상승 — 90% 이상에서도 가려지지 않음)
   const particles: THREE.Mesh[] = [];
   const particleOffsets: { x: number; z: number; speed: number; phase: number }[] = [];
-  const bubbleGeo = new THREE.SphereGeometry(0.042, 10, 10);
+  const bubbleGeo = new THREE.SphereGeometry(0.044, 10, 10);
   const bubbleMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
-    opacity: 0.94,
+    opacity: 0.95,
   });
 
-  const bubbleCount = 8;
+  const bubbleCount = 10;
   for (let i = 0; i < bubbleCount; i++) {
     const p = new THREE.Mesh(bubbleGeo, bubbleMat);
-    const angle = (i / bubbleCount) * Math.PI * 2;
-    const radius = CYL_R - 0.055 + (i % 2) * 0.015; // fillMesh(CYL_R-0.07) 바깥 ~ 외피(CYL_R) 안쪽
+    // 전면부(-0.42π ~ +0.42π, z > 0)에만 배치해 90%+ 불투명 코어 뒤에 가려지지 않도록 함
+    const angle = (i / (bubbleCount - 1) - 0.5) * Math.PI * 0.84;
+    const radius = CYL_R - 0.035 + (i % 2) * 0.012; // fillMesh(CYL_R-0.07) 바깥 ~ 외피(CYL_R) 안쪽
     particleOffsets.push({
-      x: Math.cos(angle) * radius,
-      z: Math.sin(angle) * radius,
-      speed: 0.22 + (i % 3) * 0.07,
+      x: Math.sin(angle) * radius,
+      z: Math.cos(angle) * radius,
+      speed: 0.28 + (i % 3) * 0.08,
       phase: i / bubbleCount,
     });
     group.add(p);
@@ -739,6 +748,7 @@ function buildSharedEngine(): SharedAssemblyEngine | null {
       instances: new Map(),
       frameCount: 0,
       animTime: 0,
+      bubbleTime: 0,
       lastTickMs: 0,
       contextLost: false,
       contextLostAt: 0,
@@ -837,7 +847,8 @@ function updateCylinderRig(
   isAlert: boolean,
   animTime: number,
   opStatus: CylinderOperationStatus = "NORMAL",
-  unavailable = false
+  unavailable = false,
+  bubbleTime = animTime
 ) {
   const safePct = Math.max(0.03, Math.min(1, pct / 100));
   const fillHeight = Math.max(0.08, safePct * (CYL_BODY_HEIGHT - 0.06));
@@ -892,14 +903,14 @@ function updateCylinderRig(
     }
     p.visible = true;
     const off = rig.particleOffsets[idx];
-    const progress = (animTime * off.speed + off.phase) % 1;
+    const progress = (bubbleTime * off.speed + off.phase) % 1;
     const y = minY + progress * (maxY - minY);
     const converge =
       y > domeBaseY
         ? Math.max(0.14, Math.sqrt(Math.max(0, 1 - Math.pow((y - domeBaseY) / CYL_R, 2))))
         : 1;
     p.position.set(off.x * converge, y, off.z * converge);
-    const scale = 0.75 + Math.sin(progress * Math.PI) * 0.55;
+    const scale = 0.85 + Math.sin(progress * Math.PI) * 0.45;
     p.scale.setScalar(scale);
   });
 }
@@ -1127,7 +1138,8 @@ function drawOverlayHud(
 function draw2DFallback(
   ctx: CanvasRenderingContext2D,
   inst: BankAssemblyInstance,
-  animTime: number
+  animTime: number,
+  bubbleTime = animTime
 ) {
   ctx.clearRect(0, 0, RENDER_W, RENDER_H);
 
@@ -1356,13 +1368,34 @@ function draw2DFallback(
     ctx.fillStyle = col;
     ctx.fill();
 
-    // 상승 기포는 공급중(밸브 OPEN)일 때만 — 단독 모드에서는 밸브 정보를 쓰지 않으므로 표시 안 함
+    // 상승 기포는 공급중(밸브 OPEN)일 때만 — 아래에서 가스 목(돔 상단)까지 6개 다중 기포 상승
     if (open && opStatus === "NORMAL") {
-      const p = (animTime * 0.25) % 1;
-      ctx.beginPath();
-      ctx.arc(cx, bottomPx - 10 - p * (bottomPx - topPx - 20), 3.2, 0, Math.PI * 2);
-      ctx.fillStyle = "#ffffff";
-      ctx.fill();
+      const domeRadiusPx = Math.min(28, w / 2);
+      const domeBasePx = topPx + domeRadiusPx;
+      const travelPx = bottomPx - 8 - (topPx + 4);
+      for (let i = 0; i < 6; i++) {
+        const speed = 0.28 + (i % 3) * 0.08;
+        const p = (bubbleTime * speed + i / 6) % 1;
+        const by = bottomPx - 8 - p * travelPx;
+        const converge =
+          by < domeBasePx
+            ? Math.max(
+                0.15,
+                Math.sqrt(Math.max(0, 1 - Math.pow((domeBasePx - by) / domeRadiusPx, 2)))
+              )
+            : 1;
+        const xNorm = ((i * 37) % 100) / 100 - 0.5;
+        const bx = cx + xNorm * (w - 18) * converge;
+        const fade = p < 0.08 ? p / 0.08 : p > 0.88 ? (1 - p) / 0.12 : 1;
+        const r = 2.6 + (i % 2) * 0.8;
+        ctx.beginPath();
+        ctx.arc(bx, by, r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255, 255, 255, ${(fade * 0.95).toFixed(3)})`;
+        ctx.fill();
+        ctx.lineWidth = 0.9;
+        ctx.strokeStyle = `rgba(15, 23, 42, ${(fade * 0.45).toFixed(3)})`;
+        ctx.stroke();
+      }
     }
   };
 
@@ -1476,6 +1509,7 @@ function rebuildSharedEngine(): SharedAssemblyEngine | null {
   const prev = engine;
   const savedInstances = prev?.instances ?? new Map<number, BankAssemblyInstance>();
   const savedAnimTime = prev?.animTime ?? 0;
+  const savedBubbleTime = prev?.bubbleTime ?? 0;
 
   disposeEngine3D(prev);
   lastBlankProbeAt = 0;
@@ -1487,11 +1521,13 @@ function rebuildSharedEngine(): SharedAssemblyEngine | null {
     const fallback = create2DFallbackEngine();
     fallback.instances = savedInstances;
     fallback.animTime = savedAnimTime;
+    fallback.bubbleTime = savedBubbleTime;
     engine = fallback;
     return null;
   }
   rebuilt.instances = savedInstances;
   rebuilt.animTime = savedAnimTime;
+  rebuilt.bubbleTime = savedBubbleTime;
   engine = rebuilt;
   return rebuilt;
 }
@@ -1536,7 +1572,7 @@ function drawFallbackBoards(e: SharedAssemblyEngine | null) {
   if (!e) return;
   e.instances.forEach((inst) => {
     const ctx = inst.canvas.getContext("2d");
-    if (ctx) draw2DFallback(ctx, inst, e.animTime);
+    if (ctx) draw2DFallback(ctx, inst, e.animTime, e.bubbleTime);
   });
 }
 
@@ -1645,6 +1681,7 @@ function renderTick() {
   const delta = e.lastTickMs === 0 ? 0 : Math.min(0.1, Math.max(0, (now - e.lastTickMs) / 1000));
   e.lastTickMs = now;
   e.animTime += delta;
+  e.bubbleTime += delta * globalBankBubbleSpeedMultiplier;
 
   try {
     // 2D 폴백 상태 — 2D로 실시간 표시하면서 5초(→10·20·30초) 간격으로 3D 복귀를 재시도
@@ -1756,7 +1793,8 @@ function renderTick() {
         aInService && (inst.isADanger || inst.isAFault || inst.isAEmpty),
         e.animTime,
         inst.opA,
-        inst.aUnavailable
+        inst.aUnavailable,
+        e.bubbleTime
       );
       updateCylinderRig(
         cylB,
@@ -1766,7 +1804,8 @@ function renderTick() {
         bInService && (inst.isBDanger || inst.isBFault || inst.isBEmpty),
         e.animTime,
         inst.opB,
-        inst.bUnavailable
+        inst.bUnavailable,
+        e.bubbleTime
       );
 
       // 압력 게이지 바늘 회전 (0% = +125deg, 100% = -125deg)

@@ -232,24 +232,25 @@ function buildSharedEngine(): SharedEngine | null {
     ringMesh.position.y = 0.14;
     scene.add(ringMesh);
 
-    // 공급중 가스 상승 입자 (10개 · 잔량 코어 바깥~밸브 목까지 상승해 90% 이상에서도 선명히 표시)
+    // 공급중 가스 상승 입자 (10개 · 전면부 반구 + 잔량 코어 바깥 배치로 90% 이상에서도 가려지지 않음)
     const particles: THREE.Mesh[] = [];
     const particleOffsets: { x: number; z: number; speed: number; phase: number }[] = [];
-    const pGeo = new THREE.SphereGeometry(0.052, 8, 8);
+    const pGeo = new THREE.SphereGeometry(0.048, 8, 8);
     for (let i = 0; i < 10; i++) {
       const pMat = new THREE.MeshBasicMaterial({
         color: 0xffffff,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.95,
       });
       const pMesh = new THREE.Mesh(pGeo, pMat);
       scene.add(pMesh);
       particles.push(pMesh);
-      const angle = (i / 10) * Math.PI * 2;
-      const radius = 0.505 + (i % 2) * 0.012; // fillMesh(0.49) 바깥 ~ 외피(0.56) 안쪽
+      // 전면부(-0.42π ~ +0.42π, z > 0)에만 배치해 90%+ 불투명 코어 뒤에 가려지지 않도록 함
+      const angle = ((i / 9) - 0.5) * Math.PI * 0.84;
+      const radius = 0.515 + (i % 2) * 0.012; // fillMesh(0.49) 바깥 ~ 외피(0.56) 안쪽
       particleOffsets.push({
-        x: Math.cos(angle) * radius,
-        z: Math.sin(angle) * radius,
+        x: Math.sin(angle) * radius,
+        z: Math.cos(angle) * radius,
         speed: 0.75 + (i % 4) * 0.2,
         phase: i / 10,
       });
@@ -422,20 +423,29 @@ function draw2DFallbackCylinder(
   ctx.fillRect(bodyX + 4, fillTopY, bodyW - 8, fillH + 4);
   ctx.globalAlpha = 1;
 
-  // 공급중(OPEN)일 때 2D 뽀글이(상승 기포) 애니메이션
+  // 공급중(OPEN)일 때 2D 뽀글이(상승 기포) 애니메이션 — 가스 목(돔 상단)까지 선명하게 상승
   if (inst.isOpen) {
+    const domeR = bodyW / 2;
+    const travelH = bodyH + domeR - 12; // bodyBottom - 8 -> bodyTop - domeR + 4 (가스 목 바로 아래)
     for (let i = 0; i < FALLBACK_BUBBLES.length; i++) {
       const b = FALLBACK_BUBBLES[i];
       const prog = (bt * b.speed + b.phase + inst.id * 0.13) % 1;
-      const y = bodyBottom - 8 - prog * (bodyH + 34);
-      const converge = prog > 0.7 ? 1 - (prog - 0.7) / 0.3 : 1;
-      const x = cx + b.xNorm * (bodyW - 20) * converge;
-      const alpha = Math.sin(prog * Math.PI) * 0.92;
-      const r = b.radius * (0.7 + 0.45 * Math.sin(prog * Math.PI));
+      const y = bodyBottom - 8 - prog * travelH;
+      const converge =
+        y < bodyTop
+          ? Math.max(0.16, Math.sqrt(Math.max(0, 1 - Math.pow((bodyTop - y) / domeR, 2))))
+          : 1;
+      const x = cx + b.xNorm * (bodyW - 18) * converge;
+      const fade = prog < 0.08 ? prog / 0.08 : prog > 0.88 ? (1 - prog) / 0.12 : 1;
+      const alpha = fade * 0.95;
+      const r = b.radius * (0.8 + 0.35 * Math.sin(prog * Math.PI));
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
       ctx.fillStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
       ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = `rgba(15, 23, 42, ${(alpha * 0.45).toFixed(3)})`;
+      ctx.stroke();
     }
   }
 
@@ -822,7 +832,9 @@ function renderTick() {
         wheelMesh.rotation.z = 0;
       }
 
-      // 공급중일 때만 실린더 내부에서 밸브 출구로 실제 가스가 솟구쳐 올라가는 입자 애니메이션
+      // 공급중일 때만 실린더 내부에서 가스 목(y=2.45)까지 돔 곡면을 따라 상승
+      const domeBaseY = 1.92;
+      const domeR = 0.56;
       e.particles.forEach((p, idx) => {
         if (!inst.isOpen) {
           p.visible = false;
@@ -831,14 +843,18 @@ function renderTick() {
         p.visible = true;
         const cfg = e.particleOffsets[idx];
         const prog = (bt * cfg.speed + cfg.phase + inst.id * 0.13) % 1;
-        // 아래(0.25)에서 시작해 밸브 출구(2.85)까지 상승하며 중앙으로 수렴
-        const y = 0.25 + prog * 2.55;
-        const converge = prog > 0.7 ? 1 - (prog - 0.7) / 0.3 : 1;
+        // 아래(0.25)에서 시작해 가스 목(2.45)까지 상승하며 돔 곡면을 따라 중앙으로 수렴
+        const y = 0.25 + prog * 2.20;
+        const converge =
+          y > domeBaseY
+            ? Math.max(0.16, Math.sqrt(Math.max(0, 1 - Math.pow((y - domeBaseY) / domeR, 2))))
+            : 1;
         p.position.set(cfg.x * converge, y, cfg.z * converge);
-        const scale = 0.65 + 0.5 * Math.sin(prog * Math.PI);
+        const scale = 0.78 + 0.42 * Math.sin(prog * Math.PI);
         p.scale.setScalar(scale);
+        const fade = prog < 0.08 ? prog / 0.08 : prog > 0.88 ? (1 - prog) / 0.12 : 1;
         (p.material as THREE.MeshBasicMaterial).color.set("#ffffff");
-        (p.material as THREE.MeshBasicMaterial).opacity = Math.sin(prog * Math.PI) * 0.92;
+        (p.material as THREE.MeshBasicMaterial).opacity = fade * 0.95;
       });
 
       renderer.render(scene, camera);
