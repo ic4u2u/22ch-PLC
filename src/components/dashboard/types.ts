@@ -30,11 +30,11 @@ export function getOperationStatusOptionLabel(status: CylinderOperationStatus): 
 }
 
 // 상용 버전 정식 출시 전까지 화면 상단에 표시할 최신 버전 및 업데이트 일시 스탬프
-// next.config.mjs에서 실행/빌드 시점에 자동 주입되는 한국 시간(KST) 스탬프를 우선 사용합니다.
-const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-16 12:30";
+// SSR과 클라이언트 번들 간 텍스트 불일치(React #418)를 막기 위해 고정 상수로 관리합니다.
+const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-18 07:25";
 
 export const APP_UPDATE_STAMP =
-  `v2.21 · 업데이트: ${BUILD_DATE_STAMP} (3D 컨텍스트 자연복구 3.5초 대기 · 안전한 WebGL 정리 · 장시간 GPU 부하 1/30 경감 · 폐쇄망 음성경보 즉시 폴백 · THREE.Clock/404 경고 제거)`;
+  `v2.22 · 업데이트: ${BUILD_DATE_STAMP} (90%+ 실린더 전면 기포·목 수렴 개선 · 11뱅크 뽀글이 속도 연동 · 3D 워치독 차단 방지·진단 고도화 · React #418 하이드레이션 오류 수정)`;
 
 export type FacilityZone = "CABINET" | "AUTO_CHANGE";
 
