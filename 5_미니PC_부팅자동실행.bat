@@ -56,8 +56,9 @@ if exist "%~dp0.next\BUILD_ID" (
   start "ACSC-LIVE-WEB" /min "%NODE_EXE%" "%~dp0node_modules\next\dist\bin\next" dev -H 0.0.0.0 -p 3000
 )
 
-:: 6. 웹 서버 준비 대기 후 전체화면(키오스크) + 경보음 자동재생으로 실행
-timeout /t 7 /nobreak >nul
+:: 6. 웹 서버 준비 대기 후 최대화 창 + 경보음 자동재생으로 실행
+:: (--kiosk / --ignore-gpu-blocklist 는 일부 미니PC 내장 그래픽에서 검은 화면 프리징을 유발할 수 있어 제외)
+timeout /t 8 /nobreak >nul
 
 set "BROWSER_EXE="
 if exist "C:\Program Files\Google\Chrome\Application\chrome.exe" (
@@ -71,7 +72,7 @@ if exist "C:\Program Files\Google\Chrome\Application\chrome.exe" (
 if "%BROWSER_EXE%"=="" (
   start "" "http://localhost:3000"
 ) else (
-  start "" "%BROWSER_EXE%" --new-window --kiosk "http://localhost:3000" --autoplay-policy=no-user-gesture-required --ignore-gpu-blocklist --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --user-data-dir="%TEMP%\acsc_kiosk_main"
+  start "" "%BROWSER_EXE%" --new-window --start-maximized "http://localhost:3000" --autoplay-policy=no-user-gesture-required --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --user-data-dir="%TEMP%\acsc_kiosk_main"
 )
 
 exit /b 0
