@@ -1131,87 +1131,94 @@ async function runPlcPollCycle() {
   }
 }
 
+let isPollCycleRunning = false;
+
 setInterval(async () => {
-  if (runtimeState.pollingPaused) return;
-  pollTick += 1;
+  if (runtimeState.pollingPaused || isPollCycleRunning) return;
+  isPollCycleRunning = true;
+  try {
+    pollTick += 1;
 
-  // [모의 PLC 수신 차단] 127.0.0.1 모의 PLC이면서 화면의 '가상데이터'가 OFF이면 폴링·수신을 완전 차단합니다.
-  //  ※ 이 분기는 isMockPlcTarget === true 일 때만 동작하므로, 실물 PLC(192.168.20.2 등)는
-  //    virtualDataEnabled 값과 무관하게 아래 정상 폴링 경로(runPlcPollCycle)를 100% 그대로 탑니다.
-  const mockBlocked = isMockPlcTarget && !runtimeState.virtualDataEnabled;
-  if (mockBlocked) {
-    applyMockBlockedState();
-  } else {
-    await runPlcPollCycle();
-  }
+    // [모의 PLC 수신 차단] 127.0.0.1 모의 PLC이면서 화면의 '가상데이터'가 OFF이면 폴링·수신을 완전 차단합니다.
+    //  ※ 이 분기는 isMockPlcTarget === true 일 때만 동작하므로, 실물 PLC(192.168.20.2 등)는
+    //    virtualDataEnabled 값과 무관하게 아래 정상 폴링 경로(runPlcPollCycle)를 100% 그대로 탑니다.
+    const mockBlocked = isMockPlcTarget && !runtimeState.virtualDataEnabled;
+    if (mockBlocked) {
+      applyMockBlockedState();
+    } else {
+      await runPlcPollCycle();
+    }
 
-  const channelConfigs = getSetting("channel_configs", []);
-  const bankConfigs = getSetting("bank_configs", []);
-  const depletionAlarmMode = getSetting("depletion_alarm_mode", "STANDALONE");
+    const channelConfigs = getSetting("channel_configs", []);
+    const bankConfigs = getSetting("bank_configs", []);
+    const depletionAlarmMode = getSetting("depletion_alarm_mode", "STANDALONE");
 
-  // [실측대기] 모의 PLC 차단이거나 실물 PLC 통신이 두절(3회 연속 실패)된 상태에서는
-  //  마지막 수신값을 재사용하지 않고 압력 없는 '실측대기' 채널을 내려보냅니다.
-  const measurementWaiting = mockBlocked || !runtimeState.plcConnected;
+    // [실측대기] 모의 PLC 차단이거나 실물 PLC 통신이 두절(3회 연속 실패)된 상태에서는
+    //  마지막 수신값을 재사용하지 않고 압력 없는 '실측대기' 채널을 내려보냅니다.
+    const measurementWaiting = mockBlocked || !runtimeState.plcConnected;
 
-  const evaluatedChannels = measurementWaiting
-    ? enrichChannelsWithPlcMeta(
-        buildMockBlockedChannels(
-          channelConfigs,
-          mockBlocked ? "가상데이터 OFF · 실측대기" : "PLC 통신 두절 · 실측대기"
+    const evaluatedChannels = measurementWaiting
+      ? enrichChannelsWithPlcMeta(
+          buildMockBlockedChannels(
+            channelConfigs,
+            mockBlocked ? "가상데이터 OFF · 실측대기" : "PLC 통신 두절 · 실측대기"
+          )
         )
-      )
-    : enrichChannelsWithPlcMeta(
-        evaluateChannels(
-          runtimeState.rawPressures,
-          runtimeState.rawValves,
-          channelConfigs,
-          {
-            emptyAlarms: runtimeState.emptyAlarms,
-            depletionAlarmMode,
-          }
-        )
-      );
+      : enrichChannelsWithPlcMeta(
+          evaluateChannels(
+            runtimeState.rawPressures,
+            runtimeState.rawValves,
+            channelConfigs,
+            {
+              emptyAlarms: runtimeState.emptyAlarms,
+              depletionAlarmMode,
+            }
+          )
+        );
 
-  // [Fail-Safe] PLC 통신이 살아 있을 때만 자동 절체 엔진 구동 (통신 끊김 중 오절체 원천 차단)
-  const evaluatedBanks = enrichBanksWithPlcMeta(
-    runtimeState.plcConnected
-      ? await evaluateBanksAndSwitch(
-          bankConfigs,
-          evaluatedChannels,
-          writePlcValve,
-          pushAlert
-        )
-      : bankConfigs
-  );
+    // [Fail-Safe] PLC 통신이 살아 있을 때만 자동 절체 엔진 구동 (통신 끊김 중 오절체 원천 차단)
+    const evaluatedBanks = enrichBanksWithPlcMeta(
+      runtimeState.plcConnected
+        ? await evaluateBanksAndSwitch(
+            bankConfigs,
+            evaluatedChannels,
+            writePlcValve,
+            pushAlert
+          )
+        : bankConfigs
+    );
 
-  runtimeState.channels = evaluatedChannels;
-  runtimeState.banks = evaluatedBanks;
+    runtimeState.channels = evaluatedChannels;
+    runtimeState.banks = evaluatedBanks;
 
-  // 통신 두절 상태면 가짜 정상(녹색) 대신 강제 경보(DANGER) 모드로 USB 타워램프 구동
-  //  (단, 모의 PLC 수신 차단 상태는 작업자가 의도적으로 끈 '실측대기' 상태이므로 경보 없이 대기 등으로 표시)
-  const lampRes = mockBlocked
-    ? usbTowerLamp.updateFromChannels([{ status: "SHUTOFF" }])
-    : runtimeState.plcConnected
-      ? usbTowerLamp.updateFromChannels(evaluatedChannels)
-      : usbTowerLamp.updateFromChannels([{ status: "DANGER" }]);
-  if (lampRes.changed) {
-    broadcast({ type: "TOWER_LAMP_SYNC", payload: lampRes.state });
-  }
+    // 통신 두절 상태면 가짜 정상(녹색) 대신 강제 경보(DANGER) 모드로 USB 타워램프 구동
+    //  (단, 모의 PLC 수신 차단 상태는 작업자가 의도적으로 끈 '실측대기' 상태이므로 경보 없이 대기 등으로 표시)
+    const lampRes = mockBlocked
+      ? usbTowerLamp.updateFromChannels([{ status: "SHUTOFF" }])
+      : runtimeState.plcConnected
+        ? usbTowerLamp.updateFromChannels(evaluatedChannels)
+        : usbTowerLamp.updateFromChannels([{ status: "DANGER" }]);
+    if (lampRes.changed) {
+      broadcast({ type: "TOWER_LAMP_SYNC", payload: lampRes.state });
+    }
 
-  // 0.5초마다 전 클라이언트에 실시간 브로드캐스트
-  broadcast({
-    type: "REALTIME_TICK",
-    payload: {
-      diagnostics: getNetworkDiagnostics(),
-      towerLamp: lampRes.state,
-      channels: evaluatedChannels,
-      banks: evaluatedBanks,
-    },
-  });
+    // 0.5초마다 전 클라이언트에 실시간 브로드캐스트
+    broadcast({
+      type: "REALTIME_TICK",
+      payload: {
+        diagnostics: getNetworkDiagnostics(),
+        towerLamp: lampRes.state,
+        channels: evaluatedChannels,
+        banks: evaluatedBanks,
+      },
+    });
 
-  // [Fail-Safe] PLC 통신이 정상일 때만 5초(10 틱)마다 실제 측정치를 SQLite + CSV에 기록 (가짜 데이터 오염 방지)
-  if (runtimeState.plcConnected && pollTick % 10 === 0) {
-    recordChannelSnapshot(evaluatedChannels);
+    // [Fail-Safe] PLC 통신이 정상일 때만 5초(10 틱)마다 실제 측정치를 SQLite + CSV에 기록 (가짜 데이터 오염 방지)
+    if (runtimeState.plcConnected && pollTick % 10 === 0) {
+      recordChannelSnapshot(evaluatedChannels);
+    }
+  } finally {
+    isPollCycleRunning = false;
   }
 }, 500);
 

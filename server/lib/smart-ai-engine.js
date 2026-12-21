@@ -214,7 +214,20 @@ async function evaluateBanksAndSwitch(
       continue;
     }
 
-    const isAActive = bank.activeSide !== "B";
+    // 실제 PLC 밸브 상태(0=OPEN, 1=SHUTOFF)와 DB activeSide 불일치 시 실제 공급중인 쪽으로 자동 보정
+    // (모의 PLC 재시작·수동 밸브 전환·타이밍 경합으로 DB activeSide가 어긋나면 0% 공급중 고착 발생 방지)
+    const aOpen = chAObj.valveState === 0;
+    const bOpen = chBObj.valveState === 0;
+    let isAActive = bank.activeSide !== "B";
+    if (aOpen && !bOpen && !isAActive) {
+      isAActive = true;
+      bank.activeSide = "A";
+      settingsChanged = true;
+    } else if (bOpen && !aOpen && isAActive) {
+      isAActive = false;
+      bank.activeSide = "B";
+      settingsChanged = true;
+    }
     const primaryCh = isAActive ? chAObj : chBObj;
     const standbyCh = isAActive ? chBObj : chAObj;
 

@@ -500,19 +500,60 @@ export default function Dashboard24() {
 
     let ws: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let isDisposed = false;
+    let isPageHidden = false;
+
+    const clearReconnectTimer = () => {
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+    };
+
+    const closeWsCleanly = (reason: string) => {
+      const target = ws;
+      ws = null;
+      if (wsRef.current === target) {
+        wsRef.current = null;
+      }
+      if (
+        target &&
+        (target.readyState === WebSocket.OPEN ||
+          target.readyState === WebSocket.CONNECTING)
+      ) {
+        try {
+          target.close(1000, reason);
+        } catch {}
+      }
+    };
 
     const connectWs = () => {
+      if (isDisposed || isPageHidden) return;
+      if (
+        ws &&
+        (ws.readyState === WebSocket.OPEN ||
+          ws.readyState === WebSocket.CONNECTING)
+      ) {
+        return;
+      }
       try {
         const wsHost = window.location.hostname || "localhost";
-        ws = new WebSocket(`ws://${wsHost}:4000`);
-        wsRef.current = ws;
+        const socket = new WebSocket(`ws://${wsHost}:4000`);
+        ws = socket;
+        wsRef.current = socket;
 
-        ws.onopen = () => {
+        socket.onopen = () => {
+          if (isDisposed || isPageHidden || ws !== socket) {
+            try {
+              socket.close(1000, "stale");
+            } catch {}
+            return;
+          }
           setWsConnected(true);
           // 접속 직후 현재 가상데이터 스위치 상태를 브릿지로 전송해 동기화
           //  · 새로고침/초기 접속은 항상 OFF → 모의 PLC(127.0.0.1:8502) 수신 차단 상태로 시작
           try {
-            ws?.send(
+            socket.send(
               JSON.stringify({
                 type: "SET_VIRTUAL_DATA",
                 payload: { enabled: virtualDataRef.current },
@@ -521,7 +562,7 @@ export default function Dashboard24() {
           } catch {}
         };
 
-        ws.onmessage = (event) => {
+        socket.onmessage = (event) => {
           try {
             const msg = JSON.parse(event.data);
             if (msg.type === "INIT_STATE") {
@@ -657,7 +698,8 @@ export default function Dashboard24() {
           } catch {}
         };
 
-        ws.onerror = () => {
+        socket.onerror = () => {
+          if (ws !== socket) return;
           setWsConnected(false);
           setDiagnostics((prev) => ({
             ...prev,
@@ -666,14 +708,21 @@ export default function Dashboard24() {
           }));
         };
 
-        ws.onclose = () => {
+        socket.onclose = () => {
+          if (ws === socket) {
+            ws = null;
+            if (wsRef.current === socket) wsRef.current = null;
+          }
           setWsConnected(false);
           setDiagnostics((prev) => ({
             ...prev,
             plcConnected: false,
             plcRxActive: false,
           }));
-          reconnectTimer = setTimeout(connectWs, 2500);
+          if (!isDisposed && !isPageHidden) {
+            clearReconnectTimer();
+            reconnectTimer = setTimeout(connectWs, 2500);
+          }
         };
       } catch {
         setWsConnected(false);
@@ -685,12 +734,34 @@ export default function Dashboard24() {
       }
     };
 
+    // 브라우저 BFCache(Back-Forward Cache) 진입 전 WebSocket을 정상 종료해
+    // "WebSocket connection to 'ws://localhost:4000/' failed: Page entered Back-Forward Cache." 오류를 방지
+    const handlePageHide = () => {
+      isPageHidden = true;
+      clearReconnectTimer();
+      closeWsCleanly("pagehide");
+    };
+
+    // BFCache에서 복귀하거나 페이지가 다시 표시될 때 즉시 재연결
+    const handlePageShow = () => {
+      if (!isPageHidden && ws && ws.readyState === WebSocket.OPEN) return;
+      isPageHidden = false;
+      clearReconnectTimer();
+      connectWs();
+    };
+
+    window.addEventListener("pagehide", handlePageHide);
+    window.addEventListener("pageshow", handlePageShow);
+
     connectWs();
 
     return () => {
+      isDisposed = true;
+      window.removeEventListener("pagehide", handlePageHide);
+      window.removeEventListener("pageshow", handlePageShow);
       clearInterval(logRefreshInterval);
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      if (ws) ws.close();
+      clearReconnectTimer();
+      closeWsCleanly("unmount");
     };
   }, [fetchAllLogs, showToast, pushLocalOverridesToServer]);
 
