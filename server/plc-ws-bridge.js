@@ -1006,7 +1006,7 @@ wss.on("connection", (ws, req) => {
           "SYSTEM",
           `소진경보 판정 모드 변경 → ${
             nextMode === "PLC_LINKED"
-              ? "PLC 연동 (소진경보 주소 기준, 미사용 뱅크 정상 처리)"
+              ? "PLC 연동 (PLC 소진비트 OR 실측 교체압력 이하 — 페일세이프)"
               : "단독 (7bar / 5bar 이하 압력 기준)"
           }`
         );

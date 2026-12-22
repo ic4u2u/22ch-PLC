@@ -65,7 +65,7 @@ function YgOneLogo() {
  *  · 표시 문구와 상태 톤은 getCylinderDisplayState()가 모드별로 결정합니다.
  *    - 두 모드 공통: 실제 밸브 상태로 '공급중 / 대기중'을 표시합니다(뽀글이·유체 흐름·공급압력 유지).
  *    - 단독(소진경보 단독): 소진/교체필요 판정만 압력 임계치(7bar/아세틸렌 5bar)와 운영상태로 결정합니다.
- *    - PLC연동: 소진 판정을 PLC 소진경보 비트로 결정합니다.
+ *    - PLC연동: 소진 판정을 PLC 소진경보 비트 OR 실측 압력 교체압력 이하(페일세이프)로 결정합니다.
  *    - 두 모드 모두 미연결(음수 raw)은 '미연결', 점검중/미사용/실측대기/센서이상은 각각 그대로 표시합니다.
  */
 function getCylinderFillStyle(
@@ -295,18 +295,19 @@ export default function SimpleMonitorView({
         displayB.tone === "WARN");
 
     // 단독 모드에서는 밸브가 열려 있어도 압력 기준 '교체필요'로 표시하므로 위험(DANGER) 표기를 쓰지 않습니다.
+    // · v2.27 페일세이프: PLC연동에서도 PLC 소진비트가 원인이 아닌 '실측 압력 교체압력 이하' 소진은
+    //   단독 모드와 동일하게 '교체필요'로 표시합니다(PLC 소진비트 ON은 기존대로 '위험').
+    const isPlcBitDanger = (ch: ChannelData, unavailable: boolean, outOfService: boolean) =>
+      !unavailable && !outOfService && ch.status === "DANGER" && Boolean(ch.plcEmptyAlarm);
     const hasDanger =
       depletionAlarmMode === "PLC_LINKED" &&
-      ((!aUnavailable && !aOutOfService && chA.status === "DANGER") ||
-        (!bUnavailable && !bOutOfService && chB.status === "DANGER"));
+      (isPlcBitDanger(chA, aUnavailable, aOutOfService) ||
+        isPlcBitDanger(chB, bUnavailable, bOutOfService));
     const hasFault = displayA.tone === "FAULT" || displayB.tone === "FAULT";
-    // 단독 모드의 교체필요(소진)는 공급중 실린더에서도 표시합니다(PLC연동은 공급중+소진비트를 위험(DANGER)으로 표시).
+    // 교체필요(소진)는 두 모드 모두 공급중(밸브 OPEN) 실린더에서도 표시합니다.
     const hasReplace =
-      depletionAlarmMode === "STANDALONE"
-        ? (!aUnavailable && !aOutOfService && displayA.tone === "REPLACE") ||
-          (!bUnavailable && !bOutOfService && displayB.tone === "REPLACE")
-        : (displayA.tone === "REPLACE" && !displayA.isOpen) ||
-          (displayB.tone === "REPLACE" && !displayB.isOpen);
+      (!aUnavailable && !aOutOfService && displayA.tone === "REPLACE") ||
+      (!bUnavailable && !bOutOfService && displayB.tone === "REPLACE");
     const hasWarn =
       warnPressureEnabled &&
       ((!aUnavailable && !aOutOfService && chA.status === "WARN") ||

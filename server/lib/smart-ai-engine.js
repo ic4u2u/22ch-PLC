@@ -76,12 +76,9 @@ function evaluateChannels(rawRegisters, valveRegisters, channelConfigs, options 
       } else if (suddenDrop) {
         isSensorFault = true;
         faultReason = `${pollIntervalSec}초 내 급락 단선 감지 (-${(prev.rawBar - rawBar).toFixed(1)} bar)`;
-      } else if (
-        idx === CHANNEL_COUNT - 1 &&
-        rawBar === 0 &&
-        !(depletionAlarmMode === "PLC_LINKED" && !plcEmptyAlarm)
-      ) {
-        // 22번 채널(마지막 채널) 4~20mA 단선 급락(0 반환) 유지 구간 (단, PLC 연동 미사용 정상 뱅크 제외)
+      } else if (idx === CHANNEL_COUNT - 1 && rawBar === 0) {
+        // 22번 채널(마지막 채널) 4~20mA 단선 급락(0 반환) 유지 구간
+        //  · v2.27 페일세이프: PLC연동 모드에서도 '소진비트 OFF + 0.0 bar = 미사용 정상'으로 덮지 않습니다.
         isSensorFault = true;
         faultReason = "4~20mA 전류 루프 단선 (0.0 bar 급락)";
       }
@@ -146,17 +143,15 @@ function evaluateChannels(rawRegisters, valveRegisters, channelConfigs, options 
     prev.calibratedBar = calibratedBar;
 
     const minDanger = Number(cfg.dangerBar || 7.0);
-    // 소진경보 판정: 단독(STANDALONE)=압력 기준(7bar/5bar 이하), PLC 연동(PLC_LINKED)=PLC 소진경보 주소 기준
+    // 소진경보 판정 (v2.27 페일세이프)
     //  · 센서 미연결(음수 raw)은 0.0bar처럼 보여도 실제 압력이 아니므로 소진(교체필요) 판정에서 제외합니다.
+    //  · 실측 압력이 교체압력 이하(7bar/아세틸렌 5bar)이면 STANDALONE/PLC_LINKED 어느 모드에서도 소진(DANGER)입니다.
+    //  · PLC_LINKED에서는 PLC 소진경보 비트가 켜져 있으면 압력과 무관하게 소진으로 판정합니다(비트 OR 실측 압력).
+    //    → PLC 비트 미설정·매핑 누락·가상 PLC에서 0.0 bar로 내려온 실린더가 '정상'으로 오표시되지 않습니다.
     const isDepleted = isUnwiredSensor
       ? false
-      : depletionAlarmMode === "PLC_LINKED"
-      ? plcEmptyAlarm
-      : calibratedBar <= minDanger;
-    const isUnusedNormalInPlcMode =
-      depletionAlarmMode === "PLC_LINKED" &&
-      !plcEmptyAlarm &&
-      calibratedBar <= minDanger;
+      : calibratedBar <= minDanger ||
+        (depletionAlarmMode === "PLC_LINKED" && plcEmptyAlarm);
 
     // 상태 등급 판정 (SENSOR_FAULT 최우선 분리 -> 밸브 오차단 방지)
     let status = "NORMAL";
@@ -169,7 +164,7 @@ function evaluateChannels(rawRegisters, valveRegisters, channelConfigs, options 
       status = "SHUTOFF";
     } else if (isDepleted) {
       status = "DANGER";
-    } else if (!isUnusedNormalInPlcMode && calibratedBar <= Number(cfg.warnBar || 35.0)) {
+    } else if (calibratedBar <= Number(cfg.warnBar || 35.0)) {
       status = "WARN";
     }
 
@@ -301,17 +296,13 @@ async function evaluateBanksAndSwitch(
 
     // 2. 사전 예고 알람 감지 (STANDBY_EMPTY_WARN):
     // 주 실린더 잔량이 주의 기준 이하인데 예비(Standby) 실린더마저 비어 있으면 경보 발생
-    // (단, 판넬 공급차단(supplySwitch=OFF) 상태이거나 PLC 연동 모드에서 소진경보 주소가 정상인 미사용 뱅크는 제외)
-    const isUnusedNormalInPlcMode =
-      primaryCh.depletionAlarmMode === "PLC_LINKED" &&
-      !primaryCh.plcEmptyAlarm &&
-      primaryCh.pressureBar <= switchBar;
+    // (단, 판넬 공급차단(supplySwitch=OFF) 상태이거나 미결선(음수 raw) 센서 채널은 제외)
+    //  · v2.27 페일세이프: PLC연동 모드에서 '소진비트 OFF + 저압 = 미사용 정상'으로 예고 경보를 숨기지 않습니다.
     const isPrimaryLowWarn =
       !isPanelIsolated &&
       !primaryFault &&
       !primaryCh.isUnwiredSensor &&
       !standbyCh.isUnwiredSensor &&
-      !isUnusedNormalInPlcMode &&
       primaryCh.pressureBar <= warnBar;
     const standbyEmptyWarn = isPrimaryLowWarn && !standbyReady;
 

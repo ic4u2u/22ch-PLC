@@ -8,7 +8,7 @@
 export type PressureUnit = 0 | 1 | 2 | 3; // 0: PSI, 1: Bar(기본), 2: MPa, 3: %
 export type LanguageMode = "KO" | "EN";
 export type BubbleSpeedMode = "NORMAL" | "SLOW";
-export type DepletionAlarmMode = "STANDALONE" | "PLC_LINKED"; // 단독(7/5bar이하) | PLC연동(소진경보 주소 기준)
+export type DepletionAlarmMode = "STANDALONE" | "PLC_LINKED"; // 단독(7/5bar 이하) | PLC연동(PLC 소진비트 OR 실측 7/5bar 이하 — 페일세이프)
 export type CylinderOperationStatus = "NORMAL" | "MAINTENANCE" | "UNUSED"; // 정상운영 | 점검중 | 사용안함
 
 /**
@@ -31,10 +31,10 @@ export function getOperationStatusOptionLabel(status: CylinderOperationStatus): 
 
 // 상용 버전 정식 출시 전까지 화면 상단에 표시할 최신 버전 및 업데이트 일시 스탬프
 // SSR과 클라이언트 번들 간 텍스트 불일치(React #418)를 막기 위해 고정 상수로 관리합니다.
-const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-22 18:10";
+const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-22 19:55";
 
 export const APP_UPDATE_STAMP =
-  `v2.26 · 업데이트: ${BUILD_DATE_STAMP} (단독모드 뽀글이·공급압력 점프·공급/대기 표시 일관화)`;
+  `v2.27 · 업데이트: ${BUILD_DATE_STAMP} (PLC연동 모드 0%·저압 정상 오표시 수정 — 소진 판정 페일세이프)`;
 
 export type FacilityZone = "CABINET" | "AUTO_CHANGE";
 
@@ -99,7 +99,7 @@ export interface ChannelData {
 
 /**
  * 소진경보(단독) 모드에서 실린더 운영 상태(점검중·사용안함)를 반환
- * - PLC 연동 모드에서는 PLC 소진경보 주소가 판정 기준이므로 항상 "NORMAL"로 취급합니다.
+ * - PLC 연동 모드에서는 실린더 운영상태(점검중·사용안함)를 적용하지 않으므로 항상 "NORMAL"로 취급합니다.
  */
 export function getCylinderOperationStatus(
   ch: Pick<ChannelData, "operationStatus">,
@@ -121,21 +121,29 @@ export function isCylinderInService(
 }
 
 /**
- * 소진경보(교체필요) 판정 공통 헬퍼
- * - STANDALONE(단독): 7bar(아세틸렌 5bar) 이하 시 교체(소진) 표시
- * - PLC_LINKED(PLC 연동): 잔여량이 7bar/5bar 이하라도 PLC 소진경보 주소(M0000~M003D)가 정상이면 정상 표시
- * - 두 모드 공통: 점검중·사용안함 실린더와 센서 미연결(음수 raw, isUnwiredSensor)은 소진 판정에서 제외
+ * 소진경보(교체필요) 판정 공통 헬퍼 (v2.27 페일세이프)
+ * - 두 모드 공통: 점검중·사용안함 실린더(단독 모드)와 센서 미연결(음수 raw, isUnwiredSensor),
+ *   실측 미수신(pressureUnavailable)은 소진 판정에서 제외
+ * - STANDALONE(단독): 실측 압력이 교체압력(7bar, 아세틸렌 5bar) 이하이면 소진
+ * - PLC_LINKED(PLC 연동): PLC 소진경보 비트(M0000~M003D) OR 실측 압력이 교체압력 이하이면 소진
+ *     → PLC 비트가 꺼져 있어도(미설정·매핑 누락·가상 PLC) 0.0 bar·저압 실린더를 '정상'으로 오표시하지 않습니다.
  */
 export function isChannelDepleted(
   ch: Pick<
     ChannelData,
-    "pressureBar" | "dangerBar" | "plcEmptyAlarm" | "operationStatus" | "isUnwiredSensor"
+    | "pressureBar"
+    | "dangerBar"
+    | "plcEmptyAlarm"
+    | "operationStatus"
+    | "isUnwiredSensor"
+    | "pressureUnavailable"
   >,
   mode: DepletionAlarmMode = "STANDALONE"
 ): boolean {
   if (ch.isUnwiredSensor) return false;
+  if (ch.pressureUnavailable) return false;
   if (mode === "PLC_LINKED") {
-    return Boolean(ch.plcEmptyAlarm);
+    return Boolean(ch.plcEmptyAlarm) || ch.pressureBar <= (ch.dangerBar || 7);
   }
   // 소진경보(단독) 모드에서 점검중·사용안함 실린더는 소진/교체필요 판정에서 제외
   if (ch.operationStatus === "MAINTENANCE" || ch.operationStatus === "UNUSED") {
@@ -150,7 +158,7 @@ export function isChannelDepleted(
  *  - STANDBY     : PLC연동 모드, 밸브 CLOSE(예비대기)
  *  - NORMAL      : 단독 모드, 압력 정상
  *  - WARN        : 예고(주의)압력 이하 — 압력 기준
- *  - REPLACE     : 소진(교체필요) — 단독은 압력 임계 이하, PLC연동은 PLC 소진경보 비트
+ *  - REPLACE     : 소진(교체필요) — 단독은 압력 임계 이하, PLC연동은 PLC 소진경보 비트 OR 압력 임계 이하
  *  - MAINTENANCE : 사용자가 지정한 '점검중'
  *  - UNUSED      : 사용자가 지정한 '사용안함(미사용)'
  *  - WAITING     : 실측 압력 미수신(가상데이터 OFF · 모의 PLC 차단 · PLC 미연결)
@@ -191,7 +199,8 @@ export interface CylinderDisplayState {
  *      → 밸브 OPEN(0) 실린더는 어느 모드에서든 '공급중'(isOpen=true), CLOSE(1)는 '대기중'.
  *  · 단독(STANDALONE) 모드: 소진(교체필요) 판정만 압력 임계치(7bar/아세틸렌 5bar)와
  *      사용자가 지정한 운영상태(정상운영/점검중/사용안함)로 결정합니다(PLC 소진경보 비트는 무시).
- *  · PLC연동(PLC_LINKED) 모드: 소진 판정은 PLC 소진경보 비트(M0000~M003D) 기준입니다.
+ *  · PLC연동(PLC_LINKED) 모드: 소진 판정은 PLC 소진경보 비트(M0000~M003D) OR 실측 압력이 교체압력 이하
+ *    (페일세이프, v2.27)입니다. PLC 비트가 꺼져 있어도 0.0 bar·저압 실린더를 '정상'으로 숨기지 않습니다.
  *  · 센서 미연결(isUnwiredSensor, 음수 raw)은 두 모드 모두 '미연결'로 표시하고 소진·공급 판정에서 제외합니다.
  */
 export function getCylinderDisplayState(

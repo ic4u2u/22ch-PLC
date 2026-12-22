@@ -160,16 +160,29 @@ function getCylinderVisual(ch: ChannelData) {
     };
   }
   if (ch.valveState === 1 || ch.status === "SHUTOFF") {
+    // v2.27 페일세이프: PLC연동에서도 PLC 소진비트 또는 실측 압력이 교체압력 이하이면 교체필요(단독 모드와 동일 톤)
     const isDepleted = isChannelDepleted(ch, mode);
+    if (isDepleted) {
+      return {
+        pct,
+        zFactor: phys.zFactor,
+        physicsLabel: phys.physicsLabel,
+        top: "#fb7185",
+        bottom: "#be123c",
+        stroke: "#ef4444",
+        text: "text-rose-300",
+        badge: "교체필요",
+      };
+    }
     return {
       pct,
       zFactor: phys.zFactor,
       physicsLabel: phys.physicsLabel,
       top: "#475569",
       bottom: "#1e293b",
-      stroke: isDepleted ? "#ef4444" : "#64748b",
-      text: isDepleted ? "text-rose-300" : "text-slate-300",
-      badge: isDepleted ? "교체요망" : "예비대기",
+      stroke: "#64748b",
+      text: "text-slate-300",
+      badge: "예비대기",
     };
   }
   if (ch.status === "DANGER") {
@@ -181,7 +194,8 @@ function getCylinderVisual(ch: ChannelData) {
       bottom: "#be123c",
       stroke: "#f43f5e",
       text: "text-rose-400",
-      badge: "위험",
+      // PLC 소진비트 경보는 '위험', 실측 압력만으로 소진된 경우는 단독 모드와 같이 '교체필요'
+      badge: ch.plcEmptyAlarm ? "위험" : "교체필요",
     };
   }
   if (ch.status === "WARN") {

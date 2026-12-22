@@ -22,6 +22,7 @@ import {
   getPressurePercent,
   getUiText,
   getUnitLabel,
+  isChannelDepleted,
 } from "./types";
 
 interface CylinderPairCardProps {
@@ -148,13 +149,23 @@ export default function CylinderPairCard({
       };
     }
     if (ch.valveState === 1 || ch.status === "SHUTOFF") {
-      const isDepleted = ch.pressureBar <= ch.dangerBar * 1.35;
+      // v2.27 페일세이프: PLC연동에서도 압력이 교체압력 이하이거나 PLC 소진비트가 켜져 있으면 교체필요
+      const isDepleted = isChannelDepleted(ch, "PLC_LINKED");
+      if (isDepleted) {
+        return {
+          top: "#fb7185",
+          bottom: "#be123c",
+          stroke: "#f43f5e",
+          glow: "rgba(244,63,94,0.5)",
+          badge: "⚠️ 교체필요",
+        };
+      }
       return {
-        top: isDepleted ? "#64748b" : "#64748b",
-        bottom: isDepleted ? "#1e293b" : "#334155",
-        stroke: isDepleted ? "#ef4444" : "#94a3b8",
+        top: "#64748b",
+        bottom: "#1e293b",
+        stroke: "#94a3b8",
         glow: "none",
-        badge: isDepleted ? "🟢 교체가능" : "🛡️ 기밀정상",
+        badge: "🛡️ 기밀정상",
       };
     }
     if (ch.status === "DANGER") {
@@ -163,7 +174,8 @@ export default function CylinderPairCard({
         bottom: "#be123c",
         stroke: "#f43f5e",
         glow: "rgba(244,63,94,0.5)",
-        badge: "🚨 위험저압",
+        // PLC 소진비트 경보는 '위험저압', 실측 압력만으로 소진된 경우는 단독 모드와 같이 '교체필요'
+        badge: ch.plcEmptyAlarm ? "🚨 위험저압" : "⚠️ 교체필요",
       };
     }
     if (ch.status === "WARN") {
