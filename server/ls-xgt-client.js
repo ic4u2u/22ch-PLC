@@ -32,6 +32,8 @@ class LsXgtClient {
     this.connected = false;
     this.invokeId = 1;
     this.lastPacket = null;
+    // 단일 TCP 소켓 위에서 폴링·단발TX·밸브쓰기가 겹쳐 프레임이 섞이지 않도록 직렬화 큐 유지
+    this._txChain = Promise.resolve();
   }
 
   /**
@@ -42,29 +44,59 @@ class LsXgtClient {
       return Promise.resolve();
     }
 
+    if (this.socket) {
+      try {
+        this.socket.destroy();
+      } catch {
+        // ignore
+      }
+      this.socket = null;
+      this.connected = false;
+    }
+
     return new Promise((resolve, reject) => {
       const sock = new net.Socket();
       let settled = false;
 
       sock.setTimeout(this.timeoutMs);
+      sock.setNoDelay(true); // Nagle 비활성화 -> 현장 RTT ~11ms 즉시 응답
+      sock.setKeepAlive(true, 10000); // 반열림(Half-open) 좀비 소켓 조기 감지
+
+      const failConnect = (err) => {
+        this.connected = false;
+        this.socket = null;
+        try {
+          sock.destroy();
+        } catch {
+          // ignore
+        }
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
+      };
 
       sock.once("connect", () => {
+        sock.setTimeout(0); // 요청별 타이머는 sendAndReceive에서 엄격 관리
         this.socket = sock;
         this.connected = true;
         settled = true;
         resolve();
       });
 
+      sock.once("timeout", () => {
+        failConnect(new Error(`XGT TCP 연결 시간 초과 (${this.host}:${this.port}, ${this.timeoutMs}ms)`));
+      });
+
       sock.once("error", (err) => {
-        this.connected = false;
-        if (!settled) {
-          settled = true;
-          reject(err);
-        }
+        failConnect(err);
       });
 
       sock.once("close", () => {
-        this.connected = false;
+        if (this.socket === sock) {
+          this.socket = null;
+          this.connected = false;
+        }
       });
 
       sock.connect(this.port, this.host);
@@ -98,12 +130,21 @@ class LsXgtClient {
   }
 
   /**
-   * 패킷 송신 후 응답 프레임 수신 (TX/RX HEX 덤프 기록 포함)
+   * 패킷 송신 후 응답 프레임 수신 (직렬화 큐 + Invoke ID 검증 + TX/RX HEX 덤프 기록)
    * @param {Buffer} packet
    * @param {string} [opLabel]
    * @returns {Promise<Buffer>}
    */
   sendAndReceive(packet, opLabel = "XGT_FRAME", onTx = null) {
+    const run = () => this._sendAndReceiveInternal(packet, opLabel, onTx);
+    const next = this._txChain.then(run, run);
+    this._txChain = next.catch(() => {});
+    return next;
+  }
+
+  _sendAndReceiveInternal(packet, opLabel = "XGT_FRAME", onTx = null) {
+    const expectedInvokeId = packet.length >= 16 ? packet.readUInt16LE(14) : null;
+    const expectedCmd = packet.length >= 22 ? packet.readUInt16LE(20) + 1 : null; // 0x54->0x55, 0x58->0x59
     const txHex = packet
       .toString("hex")
       .toUpperCase()
@@ -136,11 +177,32 @@ class LsXgtClient {
         return reject(err);
       }
 
+      const activeSocket = this.socket;
+      if (!activeSocket || activeSocket.destroyed) {
+        const err = new Error("XGT TCP 소켓이 닫혀 있습니다.");
+        this.lastPacket = { ...recordBase, error: err.message };
+        return reject(err);
+      }
+
       let chunks = [];
       let totalLen = 0;
 
+      const resetSocket = () => {
+        this.connected = false;
+        if (this.socket === activeSocket) {
+          this.socket = null;
+        }
+        try {
+          activeSocket.destroy();
+        } catch {
+          // ignore
+        }
+      };
+
       const timer = setTimeout(() => {
         cleanup();
+        // 타임아웃 시 좀비 소켓·잔류 응답 바이트로 인한 다음 프레임 Invoke ID 뒤틀림 원천 차단
+        resetSocket();
         const err = new Error(`XGT 응답 시간 초과 (${this.timeoutMs}ms)`);
         this.lastPacket = { ...recordBase, error: err.message };
         reject(err);
@@ -160,6 +222,30 @@ class LsXgtClient {
               .toUpperCase()
               .replace(/(.{2})/g, "$1 ")
               .trim();
+
+            if (buf.length < 28) {
+              resetSocket();
+              const err = new Error(`XGT 응답 프레임 길이 부족 (${buf.length}B)`);
+              this.lastPacket = { ...recordBase, rxHex, rxBytes: buf.length, error: err.message };
+              return reject(err);
+            }
+
+            const rxInvokeId = buf.readUInt16LE(14);
+            if (expectedInvokeId !== null && rxInvokeId !== expectedInvokeId) {
+              resetSocket();
+              const err = new Error(`XGT Invoke ID 불일치 (기대: ${expectedInvokeId}, 수신: ${rxInvokeId})`);
+              this.lastPacket = { ...recordBase, rxHex, rxBytes: buf.length, error: err.message };
+              return reject(err);
+            }
+
+            const rxCmd = buf.readUInt16LE(20);
+            if (expectedCmd !== null && rxCmd !== expectedCmd) {
+              resetSocket();
+              const err = new Error(`XGT 응답 Command 불일치 (기대: 0x${expectedCmd.toString(16)}, 수신: 0x${rxCmd.toString(16)})`);
+              this.lastPacket = { ...recordBase, rxHex, rxBytes: buf.length, error: err.message };
+              return reject(err);
+            }
+
             this.lastPacket = {
               ...recordBase,
               rxHex,
@@ -172,22 +258,33 @@ class LsXgtClient {
 
       const onError = (err) => {
         cleanup();
+        resetSocket();
+        this.lastPacket = { ...recordBase, error: err.message };
+        reject(err);
+      };
+
+      const onClose = () => {
+        cleanup();
         this.connected = false;
+        if (this.socket === activeSocket) {
+          this.socket = null;
+        }
+        const err = new Error("XGT PLC 연결이 상대방에 의해 종료되었습니다.");
         this.lastPacket = { ...recordBase, error: err.message };
         reject(err);
       };
 
       const cleanup = () => {
         clearTimeout(timer);
-        if (this.socket) {
-          this.socket.removeListener("data", onData);
-          this.socket.removeListener("error", onError);
-        }
+        activeSocket.removeListener("data", onData);
+        activeSocket.removeListener("error", onError);
+        activeSocket.removeListener("close", onClose);
       };
 
-      this.socket.on("data", onData);
-      this.socket.once("error", onError);
-      this.socket.write(packet);
+      activeSocket.on("data", onData);
+      activeSocket.once("error", onError);
+      activeSocket.once("close", onClose);
+      activeSocket.write(packet);
     });
   }
 

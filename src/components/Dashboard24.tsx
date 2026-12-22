@@ -282,9 +282,25 @@ export default function Dashboard24() {
     []
   );
 
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
-    setTimeout(() => setToastMsg(null), 4000);
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = setTimeout(() => {
+      setToastMsg(null);
+      toastTimerRef.current = null;
+    }, 4000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -1163,9 +1179,18 @@ export default function Dashboard24() {
         </div>
       )}
 
-      {/* 토스트 알림 팝업 */}
+      {/* 토스트 알림 팝업 (깜빡임 없는 고정 표시 · 사전예고/오류 색상 구분) */}
       {toastMsg && (
-        <div className="no-print fixed bottom-5 right-5 z-50 max-w-md rounded-2xl border border-cyan-400/60 bg-slate-900/95 px-4 py-3 text-xs font-extrabold text-cyan-200 shadow-2xl">
+        <div
+          role="alert"
+          className={`no-print fixed bottom-5 right-5 z-50 max-w-md rounded-2xl border px-4 py-3 text-xs font-extrabold shadow-2xl ${
+            toastMsg.includes("[사전예고]")
+              ? "border-amber-400/80 bg-amber-950/95 text-amber-100"
+              : toastMsg.startsWith("🚨") || toastMsg.startsWith("⛔")
+                ? "border-rose-400/80 bg-rose-950/95 text-rose-100"
+                : "border-cyan-400/60 bg-slate-900/95 text-cyan-200"
+          }`}
+        >
           {toastMsg}
         </div>
       )}

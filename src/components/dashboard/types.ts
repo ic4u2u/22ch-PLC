@@ -31,10 +31,10 @@ export function getOperationStatusOptionLabel(status: CylinderOperationStatus): 
 
 // 상용 버전 정식 출시 전까지 화면 상단에 표시할 최신 버전 및 업데이트 일시 스탬프
 // SSR과 클라이언트 번들 간 텍스트 불일치(React #418)를 막기 위해 고정 상수로 관리합니다.
-const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-21 12:55";
+const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-22 14:56";
 
 export const APP_UPDATE_STAMP =
-  `v2.23 · 업데이트: ${BUILD_DATE_STAMP} (WebSocket BFCache 오류 해결 · 자동절체 activeSide 불일치 보정 · 0.5초 폴링 중첩 방지)`;
+  `v2.25 · 업데이트: ${BUILD_DATE_STAMP} (XGT 통신 직렬화·Invoke ID 검증·공급차단 안전격리·캐비넷 절체감지)`;
 
 export type FacilityZone = "CABINET" | "AUTO_CHANGE";
 

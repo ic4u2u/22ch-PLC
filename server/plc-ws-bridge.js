@@ -1,6 +1,6 @@
 /**
  * [파일 3] server/plc-ws-bridge.js
- * 역할: 중앙 브릿지 서버 (Modbus TCP / LS XGT 듀얼 프로토콜 0.5초 폴링 + WebSocket + REST API)
+ * 역할: 중앙 브릿지 서버 (Modbus TCP / LS XGT 듀얼 프로토콜 1초(기본) 폴링 + WebSocket + REST API)
  * 포트: 4000 (HTTP REST API & WebSocket 공유, CORS 전면 허용)
  */
 
@@ -47,6 +47,10 @@ const PLC_PRESSURE_SCALE = Number(process.env.PLC_PRESSURE_SCALE || 10); // 10: 
 const PLC_IP = process.env.PLC_IP || "127.0.0.1";
 const PLC_MODBUS_PORT = Number(process.env.PLC_MODBUS_PORT || 8502);
 const PLC_XGT_PORT = Number(process.env.PLC_XGT_PORT || 2004);
+// PLC 폴링 주기 (기본: 1000ms = 1초, 미니PC 부하 경감; 기존 500ms 대비 2배 완화)
+const PLC_POLL_INTERVAL_MS = Math.max(250, Number(process.env.PLC_POLL_INTERVAL_MS || 1000));
+const PLC_POLL_INTERVAL_SEC = PLC_POLL_INTERVAL_MS / 1000;
+const SNAPSHOT_EVERY_TICKS = Math.max(1, Math.round(5000 / PLC_POLL_INTERVAL_MS));
 
 // [모의 PLC 판별] 127.0.0.1(특히 Modbus 127.0.0.1:8502 = mock-plc.js)은 실물 현장 PLC가 아닌 PC 로컬 시뮬레이터입니다.
 //  - 모의 PLC일 때만 화면의 '가상데이터 ON/OFF' 스위치가 폴링·수신을 제어합니다.
@@ -66,7 +70,7 @@ const runtimeState = {
   rxPacketCount: 0,
   lastError: null,
   rawPressures: Array(CHANNEL_COUNT).fill(1200),
-  rawValves: Array(CHANNEL_COUNT).fill(0),
+  rawValves: Array.from({ length: CHANNEL_COUNT }, (_, i) => (i % 2 === 0 ? 0 : 1)),
   emptyAlarms: Array(CHANNEL_COUNT).fill(false),
   supplySwitches: Array(CHANNEL_COUNT).fill(true),
   channels: [],
@@ -514,8 +518,8 @@ const server = http.createServer(async (req, res) => {
       runtimeState.pollingPaused = Boolean(body.paused);
       console.log(
         runtimeState.pollingPaused
-          ? "⏸️ [BRIDGE] 0.5초 PLC 자동 폴링 일시정지됨 (단발 TX 요청만 허용)"
-          : "▶️ [BRIDGE] 0.5초 PLC 자동 폴링 재개됨"
+          ? `⏸️ [BRIDGE] ${PLC_POLL_INTERVAL_SEC}초(${PLC_POLL_INTERVAL_MS}ms) PLC 자동 폴링 일시정지됨 (단발 TX 요청만 허용)`
+          : `▶️ [BRIDGE] ${PLC_POLL_INTERVAL_SEC}초(${PLC_POLL_INTERVAL_MS}ms) PLC 자동 폴링 재개됨`
       );
       return sendJson(200, {
         ok: true,
@@ -1075,7 +1079,7 @@ wss.on("connection", (ws, req) => {
   });
 });
 
-// 0.5초 주기 메인 폴링 루프 및 Fail-Safe 통신 감시 / 5초 주기 히스토리 로깅
+// PLC 폴링 루프 (기본 1초 주기) 및 Fail-Safe 통신 감시 / 5초 주기 히스토리 로깅
 let pollTick = 0;
 let consecutivePollFailures = 0;
 let commLostAlerted = false;
@@ -1109,7 +1113,7 @@ async function runPlcPollCycle() {
   } catch (err) {
     consecutivePollFailures += 1;
     runtimeState.lastError = err.message;
-    // 3회(1.5초) 연속 폴링 실패 시 통신 두절(Fail-Safe) 판정 -> 가짜 정상 표시 차단
+    // 3회 연속 폴링 실패 시(기본 1초 주기 기준 약 3초) 통신 두절(Fail-Safe) 판정 -> 가짜 정상 표시 차단
     if (consecutivePollFailures >= 3) {
       runtimeState.plcConnected = false;
       // [가짜 정상 금지] 통신 두절 중에는 마지막 성공 수신값을 계속 유지하지 않고 비웁니다.
@@ -1171,7 +1175,9 @@ setInterval(async () => {
             channelConfigs,
             {
               emptyAlarms: runtimeState.emptyAlarms,
+              supplySwitches: runtimeState.supplySwitches,
               depletionAlarmMode,
+              pollIntervalSec: PLC_POLL_INTERVAL_SEC,
             }
           )
         );
@@ -1183,7 +1189,8 @@ setInterval(async () => {
             bankConfigs,
             evaluatedChannels,
             writePlcValve,
-            pushAlert
+            pushAlert,
+            { rawValves: runtimeState.rawValves }
           )
         : bankConfigs
     );
@@ -1202,7 +1209,7 @@ setInterval(async () => {
       broadcast({ type: "TOWER_LAMP_SYNC", payload: lampRes.state });
     }
 
-    // 0.5초마다 전 클라이언트에 실시간 브로드캐스트
+    // 폴링 주기(기본 1초)마다 전 클라이언트에 실시간 브로드캐스트
     broadcast({
       type: "REALTIME_TICK",
       payload: {
@@ -1213,21 +1220,21 @@ setInterval(async () => {
       },
     });
 
-    // [Fail-Safe] PLC 통신이 정상일 때만 5초(10 틱)마다 실제 측정치를 SQLite + CSV에 기록 (가짜 데이터 오염 방지)
-    if (runtimeState.plcConnected && pollTick % 10 === 0) {
+    // [Fail-Safe] PLC 통신이 정상일 때만 약 5초(기본 1초 주기 기준 5틱)마다 실제 측정치를 SQLite + CSV에 기록 (가짜 데이터 오염 방지)
+    if (runtimeState.plcConnected && pollTick % SNAPSHOT_EVERY_TICKS === 0) {
       recordChannelSnapshot(evaluatedChannels);
     }
   } finally {
     isPollCycleRunning = false;
   }
-}, 500);
+}, PLC_POLL_INTERVAL_MS);
 
 startMaintenanceScheduler();
 
 server.listen(BRIDGE_PORT, "0.0.0.0", () => {
   console.log("==================================================================");
   console.log(`🌐 [ACSC 중앙 브릿지 서버] HTTP REST & WebSocket 가동 완료 (Port: ${BRIDGE_PORT})`);
-  console.log(`🔌 PLC 프로토콜: ${PLC_PROTOCOL} (${PLC_IP}:${runtimeState.plcPort})`);
+  console.log(`🔌 PLC 프로토콜: ${PLC_PROTOCOL} (${PLC_IP}:${runtimeState.plcPort}) · 폴링 주기: ${PLC_POLL_INTERVAL_SEC}초(${PLC_POLL_INTERVAL_MS}ms)`);
   console.log(`💾 SQLite WAL DB: ${DB_PATH}`);
   console.log("==================================================================");
 });

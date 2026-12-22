@@ -103,7 +103,7 @@ export default function PlcDumpTab({
   useEffect(() => {
     fetchDump();
     if (!autoRefresh) return;
-    const timer = setInterval(fetchDump, 500);
+    const timer = setInterval(fetchDump, 1000);
     return () => clearInterval(timer);
   }, [fetchDump, autoRefresh]);
 
@@ -422,7 +422,7 @@ export default function PlcDumpTab({
             }`}
           >
             {autoRefresh
-              ? "⏸️ 0.5초 자동수신 중 (일시정지)"
+              ? "⏸️ 1초 자동수신 중 (일시정지)"
               : "▶️ 일시정지됨 (단발 TX만 가능 · 클릭 시 재개)"}
           </button>
           {onToggleVirtualData && (

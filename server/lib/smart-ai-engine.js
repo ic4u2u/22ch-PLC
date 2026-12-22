@@ -22,6 +22,14 @@ const prevChannelState = Array.from({ length: CHANNEL_COUNT }, () => ({
 // 뱅크별 절체 타이머 상태 저장
 const bankSwitchTimers = {};
 
+// 뱅크별 사전예고(예비 실린더 빈 통) 중복 알람 방지 상태 저장
+// (bankConfigs는 매 폴링마다 DB에서 새로 파싱되므로 bank 객체가 아닌 별도 맵에 보관)
+const bankWarnedStandbyEmpty = {};
+
+// 외부 캐비넷 5개 뱅크(A/B 밸브 비트 없음) 전용: 주 실린더 교체압력 이하 시 대기측 기준 압력 추적
+const cabinetStandbyRefBar = {};
+const CABINET_DROP_TRIGGER_BAR = 0.2; // 대기측 압력 0.2 bar 이상 하강 시 대기중 -> 공급중 전환 (노이즈 방지)
+
 /**
  * 24채널 데이터 평가 및 센서 자가 진단 수행
  */
@@ -29,8 +37,11 @@ function evaluateChannels(rawRegisters, valveRegisters, channelConfigs, options 
   const nowIso = new Date().toISOString().replace("T", " ").slice(0, 19);
   const yearMonth = nowIso.slice(0, 7);
   const emptyAlarms = Array.isArray(options.emptyAlarms) ? options.emptyAlarms : [];
+  const supplySwitches = Array.isArray(options.supplySwitches) ? options.supplySwitches : [];
   const depletionAlarmMode =
     options.depletionAlarmMode === "PLC_LINKED" ? "PLC_LINKED" : "STANDALONE";
+  const pollIntervalSec =
+    Number(options.pollIntervalSec) > 0 ? Number(options.pollIntervalSec) : 1.0;
 
   return channelConfigs.map((cfg, idx) => {
     const rawVal = Number(rawRegisters[idx] ?? 0);
@@ -40,6 +51,7 @@ function evaluateChannels(rawRegisters, valveRegisters, channelConfigs, options 
     const calibratedBar = Number((rawBar + offset).toFixed(1));
     const maxBar = Number(cfg.maxBar || 150.0);
     const plcEmptyAlarm = Boolean(emptyAlarms[idx]);
+    const supplySwitch = supplySwitches[idx] === undefined ? true : Boolean(supplySwitches[idx]);
 
     const prev = prevChannelState[idx];
     let isSensorFault = false;
@@ -59,7 +71,7 @@ function evaluateChannels(rawRegisters, valveRegisters, channelConfigs, options 
         faultReason = `측정 한계 115% 초과 스파이크 (${rawBar} bar)`;
       } else if (suddenDrop) {
         isSensorFault = true;
-        faultReason = `0.5초 내 급락 단선 감지 (-${(prev.rawBar - rawBar).toFixed(1)} bar)`;
+        faultReason = `${pollIntervalSec}초 내 급락 단선 감지 (-${(prev.rawBar - rawBar).toFixed(1)} bar)`;
       } else if (
         idx === CHANNEL_COUNT - 1 &&
         rawBar === 0 &&
@@ -72,7 +84,7 @@ function evaluateChannels(rawRegisters, valveRegisters, channelConfigs, options 
     }
 
     if (isSensorFault) {
-      prev.faultHoldTicks = 4; // 약 2초간 폴트 표시 유지로 채터링 방지
+      prev.faultHoldTicks = Math.max(2, Math.round(2 / pollIntervalSec)); // 약 2초간 폴트 표시 유지로 채터링 방지
       prev.faultReason = faultReason;
     } else if (prev.faultHoldTicks > 0 && valveState === 0 && rawBar === 0) {
       isSensorFault = true;
@@ -87,9 +99,9 @@ function evaluateChannels(rawRegisters, valveRegisters, channelConfigs, options 
     if (!isSensorFault && valveState === 0) {
       if (prev.lastValidBar !== null) {
         const delta = prev.lastValidBar - calibratedBar;
-        // 0.5초 간격 강하량 -> 초당 강하 속도(bar/s) 지수이동평균(EMA) 산출
+        // 폴링 간격 강하량 -> 초당 강하 속도(bar/s) 지수이동평균(EMA) 산출
         if (delta > 0 && delta < 30) {
-          const instRate = delta / 0.5;
+          const instRate = delta / pollIntervalSec;
           prev.dropRateBarPerSec = Number(
             (prev.dropRateBarPerSec * 0.75 + instRate * 0.25).toFixed(3)
           );
@@ -171,7 +183,9 @@ function evaluateChannels(rawRegisters, valveRegisters, channelConfigs, options 
       valveState, // 0: OPEN, 1: SHUTOFF
       status, // NORMAL | WARN | DANGER | SHUTOFF | SENSOR_FAULT
       plcEmptyAlarm,
+      supplySwitch,
       depletionAlarmMode,
+      isUnderRange: rawBar < 0,
       isUnwiredSensor,
       faultReason,
       dropRateBarPerSec: prev.dropRateBarPerSec,
@@ -200,9 +214,11 @@ async function evaluateBanksAndSwitch(
   bankConfigs,
   evaluatedChannels,
   writeValveCallback,
-  notifyAlertCallback
+  notifyAlertCallback,
+  options = {}
 ) {
   let settingsChanged = false;
+  const rawValves = Array.isArray(options.rawValves) ? options.rawValves : null;
 
   const updatedBanks = [];
 
@@ -214,22 +230,39 @@ async function evaluateBanksAndSwitch(
       continue;
     }
 
-    // 실제 PLC 밸브 상태(0=OPEN, 1=SHUTOFF)와 DB activeSide 불일치 시 실제 공급중인 쪽으로 자동 보정
-    // (모의 PLC 재시작·수동 밸브 전환·타이밍 경합으로 DB activeSide가 어긋나면 0% 공급중 고착 발생 방지)
-    const aOpen = chAObj.valveState === 0;
-    const bOpen = chBObj.valveState === 0;
+    const isCabinetBank = Boolean(
+      bank.isExternalCabinet || chAObj.isExternalCabinet || chBObj.isExternalCabinet
+    );
+
     let isAActive = bank.activeSide !== "B";
-    if (aOpen && !bOpen && !isAActive) {
-      isAActive = true;
-      bank.activeSide = "A";
-      settingsChanged = true;
-    } else if (bOpen && !aOpen && isAActive) {
-      isAActive = false;
-      bank.activeSide = "B";
-      settingsChanged = true;
+    if (isCabinetBank) {
+      // 외부 캐비넷 5개 뱅크: PLC에 A/B 밸브·공급스위치 정보가 없으므로
+      // 항상 한쪽만 공급중(0), 반대쪽은 대기중(1)으로 일관되게 표시합니다.
+      const valveA = isAActive ? 0 : 1;
+      const valveB = isAActive ? 1 : 0;
+      chAObj.valveState = valveA;
+      chBObj.valveState = valveB;
+      if (rawValves) {
+        rawValves[chAObj.id - 1] = valveA;
+        rawValves[chBObj.id - 1] = valveB;
+      }
+    } else {
+      // 실제 PLC 밸브 상태(0=OPEN, 1=SHUTOFF)와 DB activeSide 불일치 시 실제 공급중인 쪽으로 자동 보정
+      // (모의 PLC 재시작·수동 밸브 전환·타이밍 경합으로 DB activeSide가 어긋나면 0% 공급중 고착 발생 방지)
+      const aOpen = chAObj.valveState === 0;
+      const bOpen = chBObj.valveState === 0;
+      if (aOpen && !bOpen && !isAActive) {
+        isAActive = true;
+        bank.activeSide = "A";
+        settingsChanged = true;
+      } else if (bOpen && !aOpen && isAActive) {
+        isAActive = false;
+        bank.activeSide = "B";
+        settingsChanged = true;
+      }
     }
-    const primaryCh = isAActive ? chAObj : chBObj;
-    const standbyCh = isAActive ? chBObj : chAObj;
+    let primaryCh = isAActive ? chAObj : chBObj;
+    let standbyCh = isAActive ? chBObj : chAObj;
 
     // 1. 주 공급 실린더 압력 강하 속도(dP/dt) 기반 최적 지연시간 computedAiN 산출
     // 범위: 0.5초 ~ (runTimeSec - 0.5초), 0.1초 단위
@@ -255,19 +288,25 @@ async function evaluateBanksAndSwitch(
       standbyCh.status !== "SENSOR_FAULT" &&
       standbyCh.pressureBar >= standbyReadyMinBar;
 
+    const isPanelIsolated =
+      !isCabinetBank && chAObj.supplySwitch === false && chBObj.supplySwitch === false;
+
     // 2. 사전 예고 알람 감지 (STANDBY_EMPTY_WARN):
     // 주 실린더 잔량이 주의 기준 이하인데 예비(Standby) 실린더마저 비어 있으면 경보 발생
-    // (단, PLC 연동 모드에서 소진경보 주소가 정상인 미사용 뱅크는 제외)
+    // (단, 판넬 공급차단(supplySwitch=OFF) 상태이거나 PLC 연동 모드에서 소진경보 주소가 정상인 미사용 뱅크는 제외)
     const isUnusedNormalInPlcMode =
       primaryCh.depletionAlarmMode === "PLC_LINKED" &&
       !primaryCh.plcEmptyAlarm &&
       primaryCh.pressureBar <= switchBar;
     const isPrimaryLowWarn =
-      !primaryFault && !isUnusedNormalInPlcMode && primaryCh.pressureBar <= warnBar;
+      !isPanelIsolated &&
+      !primaryFault &&
+      !isUnusedNormalInPlcMode &&
+      primaryCh.pressureBar <= warnBar;
     const standbyEmptyWarn = isPrimaryLowWarn && !standbyReady;
 
-    if (standbyEmptyWarn && !bank._warnedStandbyEmpty) {
-      bank._warnedStandbyEmpty = true;
+    if (standbyEmptyWarn && !bankWarnedStandbyEmpty[bank.id]) {
+      bankWarnedStandbyEmpty[bank.id] = true;
       notifyAlertCallback({
         level: "WARN",
         code: "STANDBY_EMPTY_WARN",
@@ -276,12 +315,68 @@ async function evaluateBanksAndSwitch(
         message: `[사전예고] ${bank.id} (${bank.gasName}) 주 실린더 잔량 주의(${primaryCh.pressureBar} bar) 상태이나 예비(${standbyCh.side}) 실린더가 비어 있습니다! (${standbyCh.pressureBar} bar < 기준 ${standbyReadyMinBar} bar)`,
       });
     } else if (!standbyEmptyWarn) {
-      bank._warnedStandbyEmpty = false;
+      bankWarnedStandbyEmpty[bank.id] = false;
     }
 
     // 3. 운전 모드별 밸브 제어
+    // 판넬 물리 공급스위치 OFF(예: O2(N5) M001A=0) 상태에서는 오조작·오절체 방지를 위해 자동 밸브 제어 중단
+    if (isPanelIsolated) {
+      if (bankSwitchTimers[bank.id]) {
+        delete bankSwitchTimers[bank.id];
+      }
+    }
+    // 외부 캐비넷 5개 뱅크는 PLC 연동/단독 무관하게 압력 하강으로 절체 감지 (미연결 -1.0 bar 채널 제외)
+    else if (isCabinetBank) {
+      if (bankSwitchTimers[bank.id]) {
+        delete bankSwitchTimers[bank.id];
+      }
+      const standbyFault = standbyCh.status === "SENSOR_FAULT";
+      const anyUnwired = Boolean(primaryCh.isUnwiredSensor || standbyCh.isUnwiredSensor);
+      if (!anyUnwired && !primaryFault && !standbyFault && primaryCh.pressureBar <= switchBar) {
+        const refBar = cabinetStandbyRefBar[bank.id];
+        if (refBar === undefined || standbyCh.pressureBar > refBar) {
+          cabinetStandbyRefBar[bank.id] = standbyCh.pressureBar;
+        } else {
+          const standbyDrop = Number((refBar - standbyCh.pressureBar).toFixed(2));
+          if (standbyDrop >= CABINET_DROP_TRIGGER_BAR) {
+            const oldSide = isAActive ? "A" : "B";
+            const newSide = isAActive ? "B" : "A";
+            isAActive = !isAActive;
+            bank.activeSide = newSide;
+            settingsChanged = true;
+
+            const valveA = isAActive ? 0 : 1;
+            const valveB = isAActive ? 1 : 0;
+            chAObj.valveState = valveA;
+            chBObj.valveState = valveB;
+            if (rawValves) {
+              rawValves[chAObj.id - 1] = valveA;
+              rawValves[chBObj.id - 1] = valveB;
+            }
+
+            const prevPrimaryBar = primaryCh.pressureBar;
+            const prevStandbyBar = standbyCh.pressureBar;
+            primaryCh = isAActive ? chAObj : chBObj;
+            standbyCh = isAActive ? chBObj : chAObj;
+            delete cabinetStandbyRefBar[bank.id];
+
+            const detailMsg = `[캐비넷 자동감지] ${bank.id} (${bank.gasName}) ${oldSide}→${newSide} 공급 전환 (주 ${prevPrimaryBar} bar ≤ 교체기준 ${switchBar} bar · 대기압력 ${refBar}→${prevStandbyBar} bar 하강)`;
+            logAudit("SMART-AI", "CABINET_AUTO_SWITCH", bank.id, detailMsg);
+            notifyAlertCallback({
+              level: "INFO",
+              code: "BANK_SWITCHED",
+              bankId: bank.id,
+              channelId: primaryCh.id,
+              message: detailMsg,
+            });
+          }
+        }
+      } else {
+        delete cabinetStandbyRefBar[bank.id];
+      }
+    }
     // mode === 2 (Dual 모드): A/B 양쪽 밸브 동시 Open
-    if (Number(bank.mode) === 2) {
+    else if (Number(bank.mode) === 2) {
       if (chAObj.valveState !== 0) {
         await writeValveCallback(chAObj.id - 1, 0, `${bank.id} Dual 모드 동시 개방`);
       }
