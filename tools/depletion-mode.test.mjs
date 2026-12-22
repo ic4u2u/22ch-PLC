@@ -4,11 +4,12 @@
  * 역할: 소진경보 모드별 상태 표시 규칙(src/components/dashboard/types.ts) 회귀 테스트
  *
  *   실행: node tools/depletion-mode.test.mjs   (저장소 루트에서)
- *   현장 요구(박정호 님, 와이지원 인천2공장):
- *     "단독이면 22뱅크 압력 값만 참조하고 소진 정보, 밸브 open/close 무시 바람"
- *   → 단독(STANDALONE)에서는 (1) PLC 소진경보 비트, (2) 밸브 open/close, (3) 공급 스위치 비트를
- *     표시 판정에 쓰지 않고, 압력값과 사용자가 지정한 운영상태만 쓴다.
- *   → PLC연동(PLC_LINKED)은 기존 동작(밸브 + PLC 소진경보 비트) 그대로여야 한다.
+ *   v2.26 원칙:
+ *     - '소진경보 [단독]' vs '[PLC 연동]'은 소진(교체필요) 판정 소스의 차이일 뿐,
+ *       공급/대기(밸브 OPEN/CLOSE)와 뽀글이·유체 흐름·공급압력은 두 모드 모두 동일하게 유지한다.
+ *     - 단독(STANDALONE)의 소진 판정만 압력 임계치(7bar/아세틸렌 5bar)와 운영상태 기준.
+ *     - PLC연동(PLC_LINKED)의 소진 판정은 PLC 소진경보 비트(M0000~M003D) 기준.
+ *     - 센서 미연결(음수 raw, isUnwiredSensor)은 두 모드 모두 '미연결'로 표시하고 소진 판정에서 제외.
  */
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -65,52 +66,67 @@ try {
     plcEmptyAlarm: false,
     operationStatus: "NORMAL",
     pressureUnavailable: false,
+    isUnwiredSensor: false,
     ...over,
   });
   const state = (over, mode = "STANDALONE", options = {}) =>
     getCylinderDisplayState(baseCh(over), mode, options);
 
-  console.log("단독(STANDALONE) — 압력값만 참조");
-  check("밸브 OPEN + 압력 정상 → '정상'(공급중 아님)", () => {
+  console.log("단독(STANDALONE) — 공급/대기 유지 + 소진 판정만 압력 기준");
+  check("밸브 OPEN + 압력 정상 → '공급중' (isOpen true, tone SUPPLY)", () => {
     const s = state({ valveState: 0, pressureBar: 69 });
-    assert.strictEqual(s.label, "정상");
-    assert.strictEqual(s.tone, "NORMAL");
+    assert.strictEqual(s.label, "공급중");
+    assert.strictEqual(s.tone, "SUPPLY");
+    assert.strictEqual(s.isOpen, true);
+  });
+  check("밸브 CLOSE + 압력 정상 → '대기중' (isOpen false, tone STANDBY)", () => {
+    const s = state({ valveState: 1, pressureBar: 69 });
+    assert.strictEqual(s.label, "대기중");
+    assert.strictEqual(s.tone, "STANDBY");
     assert.strictEqual(s.isOpen, false);
   });
-  check("밸브 CLOSE + 압력 정상 → '정상'", () => {
-    const s = state({ valveState: 1, pressureBar: 69 });
-    assert.strictEqual(s.label, "정상");
-  });
-  check("밸브 OPEN + 압력 7bar 이하 → '교체필요'", () => {
+  check("밸브 OPEN + 압력 5bar → '공급중' + tone REPLACE (뽀글이·흐름 유지, 교체필요 판정)", () => {
     const s = state({ valveState: 0, pressureBar: 5, status: "DANGER" });
+    assert.strictEqual(s.label, "공급중");
+    assert.strictEqual(s.tone, "REPLACE");
+    assert.strictEqual(s.isOpen, true);
+    assert.strictEqual(s.depleted, true);
+  });
+  check("밸브 CLOSE + 압력 5bar → '교체필요' (tone REPLACE)", () => {
+    const s = state({ valveState: 1, pressureBar: 5, status: "SHUTOFF" });
     assert.strictEqual(s.label, "교체필요");
     assert.strictEqual(s.tone, "REPLACE");
     assert.strictEqual(s.isOpen, false);
   });
-  check("밸브 CLOSE + 압력 7bar 이하 → '교체필요'(밸브와 무관)", () => {
-    const s = state({ valveState: 1, pressureBar: 5, status: "SHUTOFF" });
-    assert.strictEqual(s.label, "교체필요");
-  });
-  check("PLC 소진경보 비트 ON 이어도 압력 정상이면 '정상'", () => {
+  check("PLC 소진경보 비트 ON 이어도 압력 정상이면 단독은 공급중·depleted false", () => {
     const s = state({ valveState: 0, pressureBar: 69, plcEmptyAlarm: true });
-    assert.strictEqual(s.label, "정상");
+    assert.strictEqual(s.label, "공급중");
     assert.strictEqual(s.depleted, false);
+    assert.strictEqual(s.isOpen, true);
   });
-  check("예고압력(35bar) 이하 → '주의'", () => {
-    const s = state({ pressureBar: 20, status: "WARN" });
-    assert.strictEqual(s.label, "주의");
+  check("예고압력(35bar) 이하 공급중 → '공급중' + tone WARN", () => {
+    const s = state({ valveState: 0, pressureBar: 20, status: "WARN" });
+    assert.strictEqual(s.label, "공급중");
     assert.strictEqual(s.tone, "WARN");
+    assert.strictEqual(s.isOpen, true);
   });
-  check("점검중 → '점검중'(압력 소진보다 우선)", () => {
-    const s = state({ pressureBar: 5, operationStatus: "MAINTENANCE" });
+  check("예고압력 이하 대기중 → '대기중' (PLC연동 대기중과 동일)", () => {
+    const s = state({ valveState: 1, pressureBar: 20, status: "WARN" });
+    assert.strictEqual(s.label, "대기중");
+    assert.strictEqual(s.tone, "STANDBY");
+  });
+  check("점검중 → '점검중'(압력 소진보다 우선, isOpen false)", () => {
+    const s = state({ valveState: 0, pressureBar: 5, operationStatus: "MAINTENANCE" });
     assert.strictEqual(s.label, "점검중");
     assert.strictEqual(s.tone, "MAINTENANCE");
     assert.strictEqual(s.inService, false);
+    assert.strictEqual(s.isOpen, false);
   });
-  check("사용안함 → '미사용'", () => {
-    const s = state({ pressureBar: 5, operationStatus: "UNUSED" });
+  check("사용안함 → '미사용' (isOpen false)", () => {
+    const s = state({ valveState: 0, pressureBar: 5, operationStatus: "UNUSED" });
     assert.strictEqual(s.label, "미사용");
     assert.strictEqual(s.tone, "UNUSED");
+    assert.strictEqual(s.isOpen, false);
   });
   check("실측 미수신 → '실측대기'", () => {
     const s = state({ pressureUnavailable: true });
@@ -123,6 +139,18 @@ try {
     const s = state({ status: "SENSOR_FAULT" });
     assert.strictEqual(s.label, "점검");
     assert.strictEqual(s.tone, "FAULT");
+  });
+  check("센서 미연결(음수 raw) → '미연결' (SENSOR_FAULT 상태여도 소진·점검 아님)", () => {
+    const s = state({
+      valveState: 0,
+      pressureBar: 0,
+      status: "SENSOR_FAULT",
+      isUnwiredSensor: true,
+    });
+    assert.strictEqual(s.label, "미연결");
+    assert.strictEqual(s.tone, "UNWIRED");
+    assert.strictEqual(s.depleted, false);
+    assert.strictEqual(s.isOpen, false);
   });
 
   console.log("PLC연동(PLC_LINKED) — 기존 동작 유지");
@@ -165,11 +193,31 @@ try {
     assert.strictEqual(s.inService, true);
     assert.notStrictEqual(s.tone, "MAINTENANCE");
   });
+  check("센서 미연결(음수 raw)은 PLC연동에서도 '미연결' (0.0 Bar 정상 표시 안 함)", () => {
+    const s = state(
+      { valveState: 0, pressureBar: 0, status: "NORMAL", isUnwiredSensor: true },
+      "PLC_LINKED"
+    );
+    assert.strictEqual(s.label, "미연결");
+    assert.strictEqual(s.tone, "UNWIRED");
+    assert.strictEqual(s.isOpen, false);
+    assert.strictEqual(s.depleted, false);
+  });
 
   console.log("소진 판정 헬퍼(isChannelDepleted)");
   check("단독: 압력 임계 이하만 소진", () => {
     assert.strictEqual(isChannelDepleted(baseCh({ pressureBar: 7 }), "STANDALONE"), true);
     assert.strictEqual(isChannelDepleted(baseCh({ pressureBar: 7.1 }), "STANDALONE"), false);
+  });
+  check("단독: 아세틸렌 교체기준 5bar", () => {
+    assert.strictEqual(
+      isChannelDepleted(baseCh({ pressureBar: 5, dangerBar: 5 }), "STANDALONE"),
+      true
+    );
+    assert.strictEqual(
+      isChannelDepleted(baseCh({ pressureBar: 5.1, dangerBar: 5 }), "STANDALONE"),
+      false
+    );
   });
   check("단독: PLC 소진비트는 무시", () => {
     assert.strictEqual(
@@ -185,6 +233,19 @@ try {
     assert.strictEqual(
       isChannelDepleted(baseCh({ pressureBar: 120, plcEmptyAlarm: true }), "PLC_LINKED"),
       true
+    );
+  });
+  check("센서 미연결(음수 raw)은 두 모드 모두 소진 아님", () => {
+    assert.strictEqual(
+      isChannelDepleted(baseCh({ pressureBar: 0, isUnwiredSensor: true }), "STANDALONE"),
+      false
+    );
+    assert.strictEqual(
+      isChannelDepleted(
+        baseCh({ pressureBar: 0, isUnwiredSensor: true, plcEmptyAlarm: true }),
+        "PLC_LINKED"
+      ),
+      false
     );
   });
 } finally {

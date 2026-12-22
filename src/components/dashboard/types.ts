@@ -31,10 +31,10 @@ export function getOperationStatusOptionLabel(status: CylinderOperationStatus): 
 
 // 상용 버전 정식 출시 전까지 화면 상단에 표시할 최신 버전 및 업데이트 일시 스탬프
 // SSR과 클라이언트 번들 간 텍스트 불일치(React #418)를 막기 위해 고정 상수로 관리합니다.
-const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-22 14:56";
+const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-22 18:10";
 
 export const APP_UPDATE_STAMP =
-  `v2.25 · 업데이트: ${BUILD_DATE_STAMP} (XGT 통신 직렬화·Invoke ID 검증·공급차단 안전격리·캐비넷 절체감지)`;
+  `v2.26 · 업데이트: ${BUILD_DATE_STAMP} (단독모드 뽀글이·공급압력 점프·공급/대기 표시 일관화)`;
 
 export type FacilityZone = "CABINET" | "AUTO_CHANGE";
 
@@ -124,11 +124,16 @@ export function isCylinderInService(
  * 소진경보(교체필요) 판정 공통 헬퍼
  * - STANDALONE(단독): 7bar(아세틸렌 5bar) 이하 시 교체(소진) 표시
  * - PLC_LINKED(PLC 연동): 잔여량이 7bar/5bar 이하라도 PLC 소진경보 주소(M0000~M003D)가 정상이면 정상 표시
+ * - 두 모드 공통: 점검중·사용안함 실린더와 센서 미연결(음수 raw, isUnwiredSensor)은 소진 판정에서 제외
  */
 export function isChannelDepleted(
-  ch: Pick<ChannelData, "pressureBar" | "dangerBar" | "plcEmptyAlarm" | "operationStatus">,
+  ch: Pick<
+    ChannelData,
+    "pressureBar" | "dangerBar" | "plcEmptyAlarm" | "operationStatus" | "isUnwiredSensor"
+  >,
   mode: DepletionAlarmMode = "STANDALONE"
 ): boolean {
+  if (ch.isUnwiredSensor) return false;
   if (mode === "PLC_LINKED") {
     return Boolean(ch.plcEmptyAlarm);
   }
@@ -149,6 +154,7 @@ export function isChannelDepleted(
  *  - MAINTENANCE : 사용자가 지정한 '점검중'
  *  - UNUSED      : 사용자가 지정한 '사용안함(미사용)'
  *  - WAITING     : 실측 압력 미수신(가상데이터 OFF · 모의 PLC 차단 · PLC 미연결)
+ *  - UNWIRED     : 센서 미연결(4~20mA 루프 음수 raw, 현장 미결선 뱅크) — 모드와 무관하게 동일 표시
  *  - FAULT       : 압력센서 이상
  */
 export type CylinderDisplayTone =
@@ -160,13 +166,14 @@ export type CylinderDisplayTone =
   | "MAINTENANCE"
   | "UNUSED"
   | "WAITING"
+  | "UNWIRED"
   | "FAULT";
 
 export interface CylinderDisplayState {
   /** 화면에 그대로 쓰는 상태 문구 */
   label: string;
   tone: CylinderDisplayTone;
-  /** 밸브 OPEN(공급중) — 단독(소진경보 단독) 모드에서는 밸브 정보를 쓰지 않으므로 항상 false */
+  /** 밸브 OPEN(공급중) — 두 모드 모두 실제 공급 실린더를 표시한다(점검중·미사용·미연결·실측대기·센서이상은 false) */
   isOpen: boolean;
   /** 소진(교체필요) 판정 */
   depleted: boolean;
@@ -179,13 +186,13 @@ export interface CylinderDisplayState {
 /**
  * 모드별 실린더 화면 표시 상태 계산 (간편 모니터링 · 3D 뷰 · 전광판 카드 공통)
  *
- *  · 단독(STANDALONE) 모드 — 현장 요구(박정호 님, 와이지원 인천2공장):
- *      "단독이면 22뱅크 압력 값만 참조하고 소진 정보, 밸브 open/close 무시 바람"
- *      → PLC 소진경보 비트(pclEmptyAlarm)와 밸브 상태(valveState)를 쓰지 않고,
- *        22개 뱅크의 압력값(교체압력 임계 7bar/아세틸렌 5bar, 예고압력)과
- *        사용자가 지정한 운영상태(정상운영/점검중/사용안함)만으로 표시합니다.
- *        따라서 단독 모드에서는 '공급중/대기중/공급차단' 개념이 없습니다.
- *  · PLC연동(PLC_LINKED) 모드 — 기존 동작 그대로(밸브 OPEN/CLOSE + PLC 소진경보 비트).
+ *  · 공통 원칙 (v2.26): '소진경보 [단독]'과 '[PLC 연동]'은 소진(교체필요) 판정 소스의 차이일 뿐,
+ *    가스 공급·대기(valveState)와 뽀글이(기포)·배관 유체 흐름·공급압력은 두 모드 모두 동일하게 유지합니다.
+ *      → 밸브 OPEN(0) 실린더는 어느 모드에서든 '공급중'(isOpen=true), CLOSE(1)는 '대기중'.
+ *  · 단독(STANDALONE) 모드: 소진(교체필요) 판정만 압력 임계치(7bar/아세틸렌 5bar)와
+ *      사용자가 지정한 운영상태(정상운영/점검중/사용안함)로 결정합니다(PLC 소진경보 비트는 무시).
+ *  · PLC연동(PLC_LINKED) 모드: 소진 판정은 PLC 소진경보 비트(M0000~M003D) 기준입니다.
+ *  · 센서 미연결(isUnwiredSensor, 음수 raw)은 두 모드 모두 '미연결'로 표시하고 소진·공급 판정에서 제외합니다.
  */
 export function getCylinderDisplayState(
   ch: Pick<
@@ -198,6 +205,7 @@ export function getCylinderDisplayState(
     | "plcEmptyAlarm"
     | "operationStatus"
     | "pressureUnavailable"
+    | "isUnwiredSensor"
   >,
   mode: DepletionAlarmMode = "STANDALONE",
   options: { unavailable?: boolean } = {}
@@ -205,8 +213,9 @@ export function getCylinderDisplayState(
   const unavailable = Boolean(options.unavailable || ch.pressureUnavailable);
   const op = getCylinderOperationStatus(ch, mode);
   const inService = op === "NORMAL";
-  // 점검중·사용안함·실측대기 실린더는 소진 판정 대상에서 제외
-  const depleted = inService && !unavailable && isChannelDepleted(ch, mode);
+  const unwired = inService && !unavailable && Boolean(ch.isUnwiredSensor);
+  // 점검중·사용안함·실측대기·미연결 실린더는 소진 판정 대상에서 제외
+  const depleted = inService && !unavailable && !unwired && isChannelDepleted(ch, mode);
   const base = { depleted, inService, unavailable };
 
   // 1) 사용자가 지정한 운영상태가 최우선 (실측 미수신 중에도 유지)
@@ -220,23 +229,16 @@ export function getCylinderDisplayState(
   if (unavailable) {
     return { ...base, label: "실측대기", tone: "WAITING", isOpen: false };
   }
-  // 3) 압력센서 이상
+  // 3) 센서 미연결(음수 raw, 4~20mA 루프 개방) → 모드 무관하게 '미연결'
+  if (unwired) {
+    return { ...base, depleted: false, label: "미연결", tone: "UNWIRED", isOpen: false };
+  }
+  // 4) 압력센서 이상
   if (ch.status === "SENSOR_FAULT") {
     return { ...base, label: "점검", tone: "FAULT", isOpen: false };
   }
 
-  if (mode === "STANDALONE") {
-    // ── 단독 모드: 압력값 + 운영상태만 참조 (밸브·PLC 소진경보 무시) ──
-    if (depleted) {
-      return { ...base, label: "교체필요", tone: "REPLACE", isOpen: false };
-    }
-    if (ch.status === "WARN") {
-      return { ...base, label: "주의", tone: "WARN", isOpen: false };
-    }
-    return { ...base, label: "정상", tone: "NORMAL", isOpen: false };
-  }
-
-  // ── PLC연동 모드: 기존 동작 유지 (밸브 상태 + PLC 소진경보 비트) ──
+  // 5) 공급/대기 — 두 모드 공통으로 실제 밸브 상태를 그대로 표시 (뽀글이·유체 흐름·공급압력 유지)
   const isOpen = ch.valveState === 0;
   if (isOpen) {
     return {
@@ -250,6 +252,57 @@ export function getCylinderDisplayState(
     return { ...base, label: "교체필요", tone: "REPLACE", isOpen: false };
   }
   return { ...base, label: "대기중", tone: "STANDBY", isOpen: false };
+}
+
+/**
+ * 상단 '공급압력'에 표시할 현재 공급(밸브 OPEN) 실린더를 고른다 — 두 모드 공통(같은 값 → 모드 토글 시 점프 없음).
+ *  1) 공급중(isOpen)이며 운영·실측 가능한 실린더 우선 (둘 다 열려 있으면 A 우선 — 기존 동작 유지)
+ *  2) 공급중인 실린더가 없을 때만 안전 폴백: 사용 가능한 대기 실린더(A → B), 둘 다 불가하면 A
+ */
+export function pickActiveSupplyChannel<
+  T extends Pick<
+    ChannelData,
+    | "valveState"
+    | "status"
+    | "pressureBar"
+    | "dangerBar"
+    | "warnBar"
+    | "plcEmptyAlarm"
+    | "operationStatus"
+    | "pressureUnavailable"
+    | "isUnwiredSensor"
+  >
+>(
+  chA: T,
+  chB: T,
+  mode: DepletionAlarmMode = "STANDALONE",
+  options: { aUnavailable?: boolean; bUnavailable?: boolean } = {}
+): {
+  channel: T;
+  side: "A" | "B";
+  /** 실제 공급중(밸브 OPEN) 실린더인지 — false면 폴백 */
+  isSupply: boolean;
+  /** 공급중 실린더가 없어 사용 가능한 대기 실린더로 폴백했는지 */
+  isFallback: boolean;
+  displayA: CylinderDisplayState;
+  displayB: CylinderDisplayState;
+} {
+  const displayA = getCylinderDisplayState(chA, mode, { unavailable: options.aUnavailable });
+  const displayB = getCylinderDisplayState(chB, mode, { unavailable: options.bUnavailable });
+  const aSupply = displayA.isOpen && displayA.inService && !displayA.unavailable;
+  const bSupply = displayB.isOpen && displayB.inService && !displayB.unavailable;
+  if (aSupply) {
+    return { channel: chA, side: "A", isSupply: true, isFallback: false, displayA, displayB };
+  }
+  if (bSupply) {
+    return { channel: chB, side: "B", isSupply: true, isFallback: false, displayA, displayB };
+  }
+  const aUsable = displayA.inService && !displayA.unavailable;
+  const bUsable = displayB.inService && !displayB.unavailable;
+  if (bUsable && !aUsable) {
+    return { channel: chB, side: "B", isSupply: false, isFallback: true, displayA, displayB };
+  }
+  return { channel: chA, side: "A", isSupply: false, isFallback: true, displayA, displayB };
 }
 
 export interface BankConfig {

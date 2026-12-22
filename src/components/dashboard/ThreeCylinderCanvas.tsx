@@ -322,11 +322,12 @@ const FALLBACK_BUBBLES = Array.from({ length: 10 }, (_, i) => ({
   radius: 2.2 + (i % 3) * 1.1,
 }));
 
-/** 단독 모드 상태 톤 → 실린더/링 색 (압력·운영상태 기준) */
+/** 상태 톤 → 실린더/링 색 (2D 폴백·보조용) */
 function toneCylinderColors(tone: CylinderDisplayTone, gasColor: string) {
   switch (tone) {
     case "UNUSED":
     case "WAITING":
+    case "UNWIRED":
       return { fill: "#475569", emissive: "#1e293b", ring: "#334155", glow: 0.15 };
     case "MAINTENANCE":
     case "FAULT":
@@ -335,6 +336,8 @@ function toneCylinderColors(tone: CylinderDisplayTone, gasColor: string) {
       return { fill: "#fb7185", emissive: "#be123c", ring: "#f43f5e", glow: 0.7 };
     case "WARN":
       return { fill: "#fbbf24", emissive: "#d97706", ring: "#f59e0b", glow: 0.85 };
+    case "STANDBY":
+      return { fill: "#475569", emissive: "#1e293b", ring: "#334155", glow: 0.15 };
     default:
       return { fill: gasColor, emissive: gasColor, ring: gasColor, glow: 0.7 };
   }
@@ -354,11 +357,10 @@ function draw2DFallbackCylinder(
   const bodyH = bodyBottom - bodyTop;
   const pctRatio = Math.max(0.05, Math.min(1, inst.pct / 100));
 
-  const solo = toneCylinderColors(inst.tone, inst.gasColor);
-  const fillColor = inst.standalone
-    ? solo.fill
-    : inst.isFault
+  const fillColor = inst.isFault
     ? "#c084fc"
+    : inst.tone === "UNWIRED"
+    ? "#64748b"
     : !inst.isOpen
     ? inst.isEmptyStandby
       ? "#fb7185"
@@ -369,10 +371,10 @@ function draw2DFallbackCylinder(
     ? "#fbbf24"
     : inst.gasColor;
 
-  const ringColor = inst.standalone
-    ? solo.ring
-    : inst.isFault
+  const ringColor = inst.isFault
     ? "#a855f7"
+    : inst.tone === "UNWIRED"
+    ? "#334155"
     : !inst.isOpen
     ? inst.isEmptyStandby
       ? "#f43f5e"
@@ -771,16 +773,7 @@ function renderTick() {
       fillMesh.scale.y = pctRatio;
       fillMesh.position.y = 0.18 + (1.7 * pctRatio) / 2;
 
-      if (inst.standalone) {
-        // 단독 모드: 밸브 정보 없이 압력·운영상태 톤으로 색을 정한다
-        const solo = toneCylinderColors(inst.tone, inst.gasColor);
-        fillMat.color.set(solo.fill);
-        fillMat.emissive.set(solo.emissive);
-        fillMat.emissiveIntensity = solo.glow;
-        ringMat.color.set(solo.ring);
-        ringMat.emissive.set(solo.ring);
-        ringMat.emissiveIntensity = inst.tone === "UNUSED" || inst.tone === "WAITING" ? 0.1 : 1.0;
-      } else if (inst.isFault) {
+      if (inst.isFault) {
         fillMat.color.set("#c084fc");
         fillMat.emissive.set("#9333ea");
         fillMat.emissiveIntensity = 0.8 + 0.4 * Math.sin(t * 6);
@@ -912,9 +905,10 @@ export default function ThreeCylinderCanvas({
   badgeClassName = "px-1.5 py-0.5 text-[clamp(0.68rem,0.8vw,1.35rem)]",
 }: ThreeCylinderCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  // 잔량 %는 상단 공급압력 %와 같은 단순 압력비(getPressurePercent) 기준
-  const pct = ch.pressureUnavailable ? 0 : getPressurePercent(ch.pressureBar, ch.maxBar);
+  // 잔량 %는 상단 공급압력 %와 같은 단순 압력비(getPressurePercent) 기준 (미연결은 0%)
   const display = getCylinderDisplayState(ch, depletionAlarmMode);
+  const pct =
+    ch.pressureUnavailable || ch.isUnwiredSensor ? 0 : getPressurePercent(ch.pressureBar, ch.maxBar);
 
   const latestPayloadRef = useRef<Omit<CylinderInstance, "id" | "canvas">>({
     pct,

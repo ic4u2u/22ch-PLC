@@ -57,13 +57,17 @@ function evaluateChannels(rawRegisters, valveRegisters, channelConfigs, options 
     let isSensorFault = false;
     let faultReason = null;
 
+    // 4~20mA 루프 미결선(음수 raw, 예: -1.0bar) — 현장 미결선 뱅크. 소진경보 모드(단독/PLC연동)와 무관하게 동일하게 판정합니다.
+    //  · PLC 소진경보 비트가 켜져 있는데 음수 raw면 단선(센서고장)으로 본다.
+    const isUnwiredSensor = rawBar < 0 && !plcEmptyAlarm;
+
     // 밸브가 열린(0) 상태에서 센서 자가 진단 수행
     if (valveState === 0) {
       const upperLimit = Number((maxBar * 1.15).toFixed(1)); // 115% 한계 (150bar 기준 172.5bar)
       const suddenDrop =
         prev.rawBar !== null && prev.rawBar - rawBar >= 45.0 && rawBar <= 5.0;
 
-      if (rawBar < 0 && !(depletionAlarmMode === "PLC_LINKED" && !plcEmptyAlarm)) {
+      if (rawBar < 0 && !isUnwiredSensor) {
         isSensorFault = true;
         faultReason = "4~20mA 루프 단선 (< 0 bar)";
       } else if (calibratedBar > upperLimit || rawBar > upperLimit) {
@@ -143,10 +147,12 @@ function evaluateChannels(rawRegisters, valveRegisters, channelConfigs, options 
 
     const minDanger = Number(cfg.dangerBar || 7.0);
     // 소진경보 판정: 단독(STANDALONE)=압력 기준(7bar/5bar 이하), PLC 연동(PLC_LINKED)=PLC 소진경보 주소 기준
-    const isDepleted =
-      depletionAlarmMode === "PLC_LINKED"
-        ? plcEmptyAlarm
-        : calibratedBar <= minDanger;
+    //  · 센서 미연결(음수 raw)은 0.0bar처럼 보여도 실제 압력이 아니므로 소진(교체필요) 판정에서 제외합니다.
+    const isDepleted = isUnwiredSensor
+      ? false
+      : depletionAlarmMode === "PLC_LINKED"
+      ? plcEmptyAlarm
+      : calibratedBar <= minDanger;
     const isUnusedNormalInPlcMode =
       depletionAlarmMode === "PLC_LINKED" &&
       !plcEmptyAlarm &&
@@ -156,6 +162,9 @@ function evaluateChannels(rawRegisters, valveRegisters, channelConfigs, options 
     let status = "NORMAL";
     if (isSensorFault) {
       status = "SENSOR_FAULT";
+    } else if (isUnwiredSensor) {
+      // 미결선 센서: 모드와 무관하게 경보(DANGER/SENSOR_FAULT) 아님 — 화면에서는 '미연결'로 표시
+      status = valveState === 1 ? "SHUTOFF" : "NORMAL";
     } else if (valveState === 1) {
       status = "SHUTOFF";
     } else if (isDepleted) {
@@ -172,8 +181,6 @@ function evaluateChannels(rawRegisters, valveRegisters, channelConfigs, options 
     const remainingMinutes = Math.floor((remainingSec % 3600) / 60);
 
     const cleanPressure = Math.max(0, calibratedBar);
-    const isUnwiredSensor =
-      depletionAlarmMode === "PLC_LINKED" && !plcEmptyAlarm && rawBar < 0;
 
     return {
       ...cfg,
@@ -286,6 +293,7 @@ async function evaluateBanksAndSwitch(
     const primaryFault = primaryCh.status === "SENSOR_FAULT";
     const standbyReady =
       standbyCh.status !== "SENSOR_FAULT" &&
+      !standbyCh.isUnwiredSensor &&
       standbyCh.pressureBar >= standbyReadyMinBar;
 
     const isPanelIsolated =
@@ -301,6 +309,8 @@ async function evaluateBanksAndSwitch(
     const isPrimaryLowWarn =
       !isPanelIsolated &&
       !primaryFault &&
+      !primaryCh.isUnwiredSensor &&
+      !standbyCh.isUnwiredSensor &&
       !isUnusedNormalInPlcMode &&
       primaryCh.pressureBar <= warnBar;
     const standbyEmptyWarn = isPrimaryLowWarn && !standbyReady;
@@ -394,6 +404,7 @@ async function evaluateBanksAndSwitch(
     else if (Number(bank.mode) === 0 || Number(bank.mode) === 1) {
       const needSwitch =
         !primaryFault &&
+        !primaryCh.isUnwiredSensor &&
         primaryCh.pressureBar <= switchBar &&
         standbyReady;
 

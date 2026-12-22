@@ -1342,8 +1342,8 @@ export default function Dashboard24() {
               }
               showToast(
                 nextMode === "PLC_LINKED"
-                  ? "🔗 소진경보 [PLC 연동] — 잔여량이 7bar/5bar 이하라도 PLC 소진경보 주소가 정상이면 정상 표시됩니다."
-                  : "🚨 소진경보 [단독] — 잔여량이 7bar(아세틸렌 5bar) 이하 시 교체(소진) 표시됩니다."
+                  ? "🔗 소진경보 [PLC 연동] — 공급·대기·뽀글이는 그대로, 소진(교체필요) 판정만 PLC 소진경보 주소 기준입니다."
+                  : "🚨 소진경보 [단독] — 공급·대기·뽀글이는 그대로, 소진(교체필요) 판정만 압력 7bar(아세틸렌 5bar) 이하 기준입니다."
               );
             }}
             isUnlocked={isUnlocked}

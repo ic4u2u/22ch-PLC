@@ -23,6 +23,7 @@ import {
   getOperationStatusLabel,
   getPressurePercent,
   getUnitLabel,
+  pickActiveSupplyChannel,
 } from "./types";
 import { BankPairItem } from "./GasFilterBar";
 import ThreeBankAssemblyCanvas from "./ThreeBankAssemblyCanvas";
@@ -62,9 +63,10 @@ function YgOneLogo() {
 /**
  * A/B 실린더 케익 잔량·상태 표시 스타일
  *  · 표시 문구와 상태 톤은 getCylinderDisplayState()가 모드별로 결정합니다.
- *    - 단독(소진경보 단독): 압력값·운영상태만 → 정상 / 주의 / 교체필요 / 점검중 / 미사용 / 실측대기
- *      (밸브 OPEN/CLOSE 및 PLC 소진경보 비트는 표시에 쓰지 않습니다 → '공급중/대기중' 없음)
- *    - PLC연동: 기존 동작 그대로 → 공급중 / 대기중 / 교체필요 / 점검중 / 미사용 / 실측대기
+ *    - 두 모드 공통: 실제 밸브 상태로 '공급중 / 대기중'을 표시합니다(뽀글이·유체 흐름·공급압력 유지).
+ *    - 단독(소진경보 단독): 소진/교체필요 판정만 압력 임계치(7bar/아세틸렌 5bar)와 운영상태로 결정합니다.
+ *    - PLC연동: 소진 판정을 PLC 소진경보 비트로 결정합니다.
+ *    - 두 모드 모두 미연결(음수 raw)은 '미연결', 점검중/미사용/실측대기/센서이상은 각각 그대로 표시합니다.
  */
 function getCylinderFillStyle(
   ch: ChannelData,
@@ -89,6 +91,16 @@ function getCylinderFillStyle(
         mid: "#334155",
         bottom: "#0f172a",
         stroke: "#64748b",
+        label: display.label,
+      };
+    case "UNWIRED":
+      // 센서 미결선(음수 raw) — 임계치 소진도, 센서 고장도 아닌 '미연결' 중립 슬레이트
+      return {
+        pct: 0,
+        top: "#64748b",
+        mid: "#475569",
+        bottom: "#1e293b",
+        stroke: "#94a3b8",
         label: display.label,
       };
     case "MAINTENANCE":
@@ -120,8 +132,7 @@ function getCylinderFillStyle(
         label: display.label,
       };
     case "REPLACE":
-      // PLC연동에서 밸브가 열린 채 소진된 경우는 기존처럼 '공급중'(붉은색),
-      // 닫힌 예비통이 소진된 경우는 '교체필요'(어두운 붉은색)로 표시합니다.
+      // 공급중(밸브 열림)인 채 교체필요(소진)면 붉은 '공급중', 닫힌 예비통이면 '교체필요'(어두운 붉은색)
       return display.isOpen
         ? {
             pct,
@@ -215,34 +226,13 @@ export default function SimpleMonitorView({
   const cabinetPairs = allPairs.filter((p) => p.bankNum <= 5);
   const autoPairs = allPairs.filter((p) => p.bankNum >= 6);
 
-  // 전체 가동 현황 집계
-  //  · PLC연동: 밸브 상태 기준(공급/대기) — 기존 유지
-  //  · 단독: 밸브를 쓰지 않으므로 압력 기준(정상/교체필요)으로 집계합니다.
-  const supplyCount = isWaitingMeasure
-    ? 0
-    : channels.filter(
-        (c) =>
-          c.valveState === 0 &&
-          !c.pressureUnavailable &&
-          getCylinderOperationStatus(c, depletionAlarmMode) === "NORMAL"
-      ).length;
-  const standbyCount = isWaitingMeasure
-    ? 0
-    : channels.filter(
-        (c) =>
-          c.valveState === 1 &&
-          !c.pressureUnavailable &&
-          getCylinderOperationStatus(c, depletionAlarmMode) === "NORMAL"
-      ).length;
+  // 전체 가동 현황 집계 — 두 모드 공통으로 실제 공급중(밸브 OPEN)·대기중을 셉니다(미연결·실측대기·점검중·미사용 제외).
   const displayStates = isWaitingMeasure
     ? []
     : channels.map((c) => getCylinderDisplayState(c, depletionAlarmMode));
-  const soloNormalCount = displayStates.filter(
-    (st) => st.inService && !st.unavailable && (st.tone === "NORMAL" || st.tone === "WARN")
-  ).length;
-  const soloReplaceCount = displayStates.filter(
-    (st) => st.inService && !st.unavailable && st.tone === "REPLACE"
-  ).length;
+  const supplyCount = displayStates.filter((st) => st.isOpen).length;
+  const standbyCount = displayStates.filter((st) => st.label === "대기중").length;
+  const replaceCount = displayStates.filter((st) => st.tone === "REPLACE").length;
   const attentionChannels = isWaitingMeasure
     ? []
     : channels.filter((c) => {
@@ -267,36 +257,18 @@ export default function SimpleMonitorView({
     });
     const aInService = displayA.inService;
     const bInService = displayB.inService;
-    // 점검중·미사용·실측대기 실린더는 밸브가 열려 있어도 공급중으로 표시하지 않습니다.
-    //  · 단독 모드에서는 getCylinderDisplayState()가 항상 false를 돌려줍니다(밸브 정보 무시).
+    // 점검중·미사용·미연결·실측대기 실린더는 밸브가 열려 있어도 공급중으로 표시하지 않습니다(두 모드 공통).
     const isAOpen = displayA.isOpen;
     const isBOpen = displayB.isOpen;
-    const aUsable = aInService && !aUnavailable;
-    const bUsable = bInService && !bUnavailable;
-    // 공급압력 표시 채널
-    //  · PLC연동: 실제 공급중(밸브 OPEN)인 실린더 우선, 없으면 정상운영 실린더
-    //  · 단독: 밸브 정보를 쓰지 않으므로 '사용 가능(점검중·미사용·실측대기 아님)'한
-    //    A/B 중 압력이 더 높은 쪽을 표시하고, 둘 다 사용 불가하면 A를 표시합니다.
-    const activeCh =
-      depletionAlarmMode === "STANDALONE"
-        ? aUsable && bUsable
-          ? chB.pressureBar > chA.pressureBar
-            ? chB
-            : chA
-          : aUsable
-          ? chA
-          : bUsable
-          ? chB
-          : chA
-        : isAOpen && !aUnavailable
-        ? chA
-        : isBOpen && !bUnavailable
-        ? chB
-        : aUsable
-        ? chA
-        : bUsable
-        ? chB
-        : chA;
+    // 공급압력 표시 채널 — 두 모드 공통: 실제 공급중(밸브 OPEN)인 실린더의 압력
+    //  · 예전 단독 모드의 'A/B 중 큰 값' 표시를 없앴습니다 → 모드를 토글해도 공급압력 숫자가 점프하지 않습니다.
+    //  · 공급중인 실린더가 없을 때만 안전 폴백(사용 가능한 대기 실린더), 둘 다 불가하면 A
+    const activePick = pickActiveSupplyChannel(chA, chB, depletionAlarmMode, {
+      aUnavailable,
+      bUnavailable,
+    });
+    const activeCh = activePick.channel;
+    const activeUnwired = Boolean(activeCh.isUnwiredSensor) && !isWaitingMeasure;
     const activeUnavailable =
       aUnavailable && bUnavailable ? true : Boolean(activeCh.pressureUnavailable) || isWaitingMeasure;
 
@@ -328,9 +300,13 @@ export default function SimpleMonitorView({
       ((!aUnavailable && !aOutOfService && chA.status === "DANGER") ||
         (!bUnavailable && !bOutOfService && chB.status === "DANGER"));
     const hasFault = displayA.tone === "FAULT" || displayB.tone === "FAULT";
+    // 단독 모드의 교체필요(소진)는 공급중 실린더에서도 표시합니다(PLC연동은 공급중+소진비트를 위험(DANGER)으로 표시).
     const hasReplace =
-      (displayA.tone === "REPLACE" && !displayA.isOpen) ||
-      (displayB.tone === "REPLACE" && !displayB.isOpen);
+      depletionAlarmMode === "STANDALONE"
+        ? (!aUnavailable && !aOutOfService && displayA.tone === "REPLACE") ||
+          (!bUnavailable && !bOutOfService && displayB.tone === "REPLACE")
+        : (displayA.tone === "REPLACE" && !displayA.isOpen) ||
+          (displayB.tone === "REPLACE" && !displayB.isOpen);
     const hasWarn =
       warnPressureEnabled &&
       ((!aUnavailable && !aOutOfService && chA.status === "WARN") ||
@@ -365,8 +341,7 @@ export default function SimpleMonitorView({
       isAAlert && isBAlert ? "좌·우(A/B)" : isAAlert ? "좌측 A" : isBAlert ? "우측 B" : "";
 
     const isBankUnwired = Boolean(
-      depletionAlarmMode === "PLC_LINKED" &&
-        (chA.isUnwiredSensor || chB.isUnwiredSensor) &&
+      (chA.isUnwiredSensor || chB.isUnwiredSensor) &&
         !chA.plcEmptyAlarm &&
         !chB.plcEmptyAlarm
     );
@@ -426,8 +401,9 @@ export default function SimpleMonitorView({
         }
       : isBankUnwired
       ? {
-          label: "✅ 정상 (미사용)",
-          cls: "border-emerald-400/60 bg-gradient-to-b from-emerald-500/20 to-slate-900/85 text-emerald-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]",
+          // 센서 미결선(음수 raw) — 모드와 무관하게 '0.0 Bar 정상'도 '점검'도 아닌 '미연결'로 명확히 표시
+          label: "🔌 센서 미연결 (미사용)",
+          cls: "border-slate-500/70 bg-gradient-to-b from-slate-700/60 to-slate-950 text-slate-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]",
         }
       : isSupplyOff
       ? {
@@ -440,7 +416,7 @@ export default function SimpleMonitorView({
         };
 
     const pillCls = (label: string, isOpen: boolean) =>
-      label === "미사용"
+      label === "미사용" || label === "미연결"
         ? "border border-slate-500/70 bg-gradient-to-b from-slate-700/90 to-slate-950 text-slate-300"
         : label === "점검중" || label === "점검"
         ? "border border-purple-400/80 bg-gradient-to-b from-purple-500 to-purple-950 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.25)]"
@@ -455,6 +431,30 @@ export default function SimpleMonitorView({
         : label === "정상"
         ? "border border-emerald-400/70 bg-gradient-to-b from-emerald-600/35 to-slate-950 text-emerald-200"
         : "border border-slate-600/80 bg-gradient-to-b from-slate-800 to-slate-950 text-slate-200";
+
+    const activeIsDangerTone =
+      !isWaitingMeasure &&
+      activeOpStatus === "NORMAL" &&
+      !activeUnavailable &&
+      !activeUnwired &&
+      (hasDanger || activeCh.status === "DANGER");
+    const activePressureText =
+      activeOpStatus === "UNUSED"
+        ? "미사용"
+        : activeOpStatus === "MAINTENANCE"
+        ? "점검"
+        : activeUnwired
+        ? "미연결"
+        : activeUnavailable
+        ? "--.-"
+        : activeCh.status === "SENSOR_FAULT"
+        ? "점검"
+        : formatChannelPressure(activeCh, unit);
+    const activeUnitHidden =
+      activeOpStatus !== "NORMAL" ||
+      activeUnavailable ||
+      activeUnwired ||
+      activeCh.status === "SENSOR_FAULT";
 
     return (
       <div
@@ -500,24 +500,14 @@ export default function SimpleMonitorView({
             </span>
             <span
               className="justify-self-center font-mono text-[clamp(1.2rem,1.72vw,3.2rem)] font-black tabular-nums leading-none whitespace-nowrap drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)]"
-              style={{ color: hasDanger ? "#fda4af" : "#ffffff" }}
+              style={{ color: activeIsDangerTone ? "#fda4af" : "#ffffff" }}
             >
-              {activeOpStatus === "UNUSED"
-                ? "미사용"
-                : activeOpStatus === "MAINTENANCE"
-                ? "점검"
-                : activeUnavailable
-                ? "--.-"
-                : activeCh.status === "SENSOR_FAULT"
-                ? "점검"
-                : formatChannelPressure(activeCh, unit)}
+              {activePressureText}
               <span
                 className="ml-0.5 text-[clamp(0.7rem,0.88vw,1.55rem)] font-black"
-                style={{ color: hasDanger ? "#fb7185" : gasColor }}
+                style={{ color: activeIsDangerTone ? "#fb7185" : gasColor }}
               >
-                {activeOpStatus !== "NORMAL" || activeUnavailable || activeCh.status === "SENSOR_FAULT"
-                  ? ""
-                  : unitLabel}
+                {activeUnitHidden ? "" : unitLabel}
               </span>
             </span>
             <span aria-hidden="true" />
@@ -701,11 +691,10 @@ export default function SimpleMonitorView({
               {allPairs.length}종 가스{" "}
               {isWaitingMeasure ? (
                 <span className="text-amber-300">· 실측대기</span>
-              ) : depletionAlarmMode === "PLC_LINKED" ? (
-                `(공급 ${supplyCount} · 대기 ${standbyCount})`
               ) : (
-                // 단독 모드: 밸브(공급/대기) 대신 압력 기준으로 집계
-                `(정상 ${soloNormalCount} · 교체필요 ${soloReplaceCount})`
+                `(공급 ${supplyCount} · 대기 ${standbyCount}${
+                  replaceCount > 0 ? ` · 교체필요 ${replaceCount}` : ""
+                })`
               )}
             </div>
           </div>

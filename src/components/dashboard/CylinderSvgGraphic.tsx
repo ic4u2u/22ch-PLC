@@ -61,8 +61,10 @@ export default function CylinderPairCard({
 
   // 잔량 %·게이지 바늘은 상단 공급압력 %와 같은 단순 압력비(getPressurePercent) 기준
   //  · 실측 미수신(가상데이터 OFF·모의 PLC 차단)은 0%
-  const pctA = chA.pressureUnavailable ? 0 : getPressurePercent(chA.pressureBar, chA.maxBar);
-  const pctB = chB.pressureUnavailable ? 0 : getPressurePercent(chB.pressureBar, chB.maxBar);
+  const pctA =
+    chA.pressureUnavailable || chA.isUnwiredSensor ? 0 : getPressurePercent(chA.pressureBar, chA.maxBar);
+  const pctB =
+    chB.pressureUnavailable || chB.isUnwiredSensor ? 0 : getPressurePercent(chB.pressureBar, chB.maxBar);
 
   // 아날로그 게이지 바늘 각도 (-120도 ~ +120도)
   const angleA = -120 + (pctA / 100) * 240;
@@ -70,7 +72,7 @@ export default function CylinderPairCard({
 
   // 상태별 실린더 액체 색상 결정 (중복 단어 없이 4글자 핵심 상태 배지로 정돈)
   const getCylinderColors = (ch: ChannelData) => {
-    // 단독(소진경보 단독) 모드: 밸브·PLC 소진비트 없이 압력·운영상태만으로 표시
+    // 단독(소진경보 단독) 모드: 공급/대기·미연결은 공통 표시, 소진/교체필요 판정만 압력·운영상태 기준
     if (ch.depletionAlarmMode !== "PLC_LINKED") {
       const d = getCylinderDisplayState(ch, "STANDALONE");
       switch (d.tone) {
@@ -80,14 +82,20 @@ export default function CylinderPairCard({
           return { top: "#c084fc", bottom: "#6b21a8", stroke: "#a855f7", glow: "rgba(168,85,247,0.45)", badge: "🔧 점검중" };
         case "WAITING":
           return { top: "#475569", bottom: "#1e293b", stroke: "#64748b", glow: "none", badge: "⏸️ 실측대기" };
+        case "UNWIRED":
+          return { top: "#64748b", bottom: "#1e293b", stroke: "#94a3b8", glow: "none", badge: "🔌 미연결" };
         case "FAULT":
           return { top: "#c084fc", bottom: "#6b21a8", stroke: "#a855f7", glow: "rgba(168,85,247,0.45)", badge: "⚡ 센서점검" };
         case "REPLACE":
           return { top: "#fb7185", bottom: "#be123c", stroke: "#f43f5e", glow: "rgba(244,63,94,0.5)", badge: "⚠️ 교체필요" };
         case "WARN":
           return { top: "#fbbf24", bottom: "#b45309", stroke: "#f59e0b", glow: "rgba(245,158,11,0.35)", badge: "⚠️ 주의" };
+        case "STANDBY":
+          return { top: "#64748b", bottom: "#1e293b", stroke: "#94a3b8", glow: "none", badge: "🛡️ 기밀정상" };
+        case "SUPPLY":
+        case "NORMAL":
         default:
-          return { top: "#38bdf8", bottom: "#0284c7", stroke: "#0ea5e9", glow: "rgba(14,165,233,0.35)", badge: "✅ 정상" };
+          return { top: "#38bdf8", bottom: "#0284c7", stroke: "#0ea5e9", glow: "rgba(14,165,233,0.35)", badge: "✅ 정상공급" };
       }
     }
     // 압력값이 없는 상태(모의 PLC 수신 차단 · 가상데이터 OFF 등) → 중립 회색 '실측대기'
@@ -98,6 +106,16 @@ export default function CylinderPairCard({
         stroke: "#64748b",
         glow: "none",
         badge: "⏸️ 실측대기",
+      };
+    }
+    // 센서 미연결(음수 raw) — 모드 화일 '미연결'로 표시
+    if (ch.isUnwiredSensor) {
+      return {
+        top: "#64748b",
+        bottom: "#1e293b",
+        stroke: "#94a3b8",
+        glow: "none",
+        badge: "🔌 미연결",
       };
     }
     // 소진경보(단독) 운영 상태: 점검중 / 사용안함
@@ -169,10 +187,12 @@ export default function CylinderPairCard({
   const colA = getCylinderColors(chA);
   const colB = getCylinderColors(chB);
 
-  // 단독(소진경보 단독) 모드에서는 밸브 OPEN/CLOSE를 상태 표시에 쓰지 않습니다.
+  // 두 모드 공통: 실제 밸브 OPEN(공급중) 실린더를 표시합니다(점검중·미사용·미연결·실측대기·센서이상은 false).
   const standalone = (chA.depletionAlarmMode ?? "STANDALONE") !== "PLC_LINKED";
-  const isAOpen = !standalone && chA.valveState === 0;
-  const isBOpen = !standalone && chB.valveState === 0;
+  const displayA = getCylinderDisplayState(chA, standalone ? "STANDALONE" : "PLC_LINKED");
+  const displayB = getCylinderDisplayState(chB, standalone ? "STANDALONE" : "PLC_LINKED");
+  const isAOpen = displayA.isOpen;
+  const isBOpen = displayB.isOpen;
   const hasAlarm =
     chA.status === "DANGER" ||
     chB.status === "DANGER" ||
@@ -216,14 +236,7 @@ export default function CylinderPairCard({
           </span>
         </div>
 
-        {/* 2행: PLC연동은 A공급/B공급 위치 배지, 단독은 밸브 대신 '압력 기준' 표기 */}
-        {standalone ? (
-          <div className="flex justify-center">
-            <span className="inline-flex items-center whitespace-nowrap rounded-lg border border-slate-600 bg-slate-800/90 px-3 py-1 text-xs font-black text-slate-200">
-              ⚖ 압력 기준
-            </span>
-          </div>
-        ) : (
+        {/* 2행: 두 모드 공통으로 실제 공급 방향(A공급 ↔ B공급) 배지 표시 */}
         <div className="grid grid-cols-2 items-center gap-2">
           <div className="flex justify-start">
             {isAOpen ? (
@@ -241,7 +254,7 @@ export default function CylinderPairCard({
             )}
           </div>
           <div className="flex justify-end">
-            {!isAOpen ? (
+            {isBOpen ? (
               <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-gradient-to-r from-cyan-400 to-emerald-400 px-3 py-1 text-xs sm:text-sm font-black text-slate-950 shadow-[0_0_16px_rgba(52,211,153,0.65)] ring-2 ring-cyan-200 transition-all">
                 <span className="relative flex h-2.5 w-2.5">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-slate-950 opacity-75" />
@@ -256,7 +269,6 @@ export default function CylinderPairCard({
             )}
           </div>
         </div>
-        )}
       </div>
 
       {/* 2. 중앙 비주얼 모식도: [좌측 A실린더 계기판(4칸)] + [중앙 자동절체기 & A/B 실린더 SVG(4칸)] + [우측 B실린더 계기판(4칸)] */}
@@ -363,13 +375,7 @@ export default function CylinderPairCard({
                   : "border border-slate-600 bg-slate-800/90 text-slate-300 hover:bg-emerald-600 hover:text-white"
               }`}
             >
-              {standalone
-                ? chA.valveState === 0
-                  ? "밸브 닫기"
-                  : "밸브 열기"
-                : isAOpen
-                  ? uiText.supplying
-                  : uiText.standby}
+              {isAOpen ? uiText.supplying : uiText.standby}
             </button>
             <div className="mt-1.5 rounded-md bg-slate-950/90 px-1.5 py-1 text-center text-[10.5px] font-bold text-slate-300 whitespace-nowrap">
               {chA.remainingText}
@@ -566,13 +572,7 @@ export default function CylinderPairCard({
                   : "border border-slate-600 bg-slate-800/90 text-slate-300 hover:bg-emerald-600 hover:text-white"
               }`}
             >
-              {standalone
-                ? chB.valveState === 0
-                  ? "밸브 닫기"
-                  : "밸브 열기"
-                : isBOpen
-                  ? uiText.supplying
-                  : uiText.standby}
+              {isBOpen ? uiText.supplying : uiText.standby}
             </button>
             <div className="mt-1.5 rounded-md bg-slate-950/90 px-1.5 py-1 text-center text-[10.5px] font-bold text-slate-300 whitespace-nowrap">
               {chB.remainingText}

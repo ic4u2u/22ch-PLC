@@ -366,7 +366,7 @@ export default function HeaderBar({
             {onChangeDepletionAlarmMode && (
               <div
                 className="flex items-center rounded-lg border border-slate-700 bg-slate-900/90 p-0.5"
-                title="소진경보 선택: 단독(7bar/5bar 이하 교체 표시) / PLC 연동(소진경보 주소 정상 시 미사용 뱅크 정상 처리)"
+                title="소진경보 선택: 단독(압력 7bar/5bar 이하 교체 표시) / PLC 연동(소진경보 주소 기준). 공급·대기·뽀글이·공급압력은 두 모드 모두 동일하게 표시됩니다."
               >
                 <span className="px-2 text-[11px] font-bold text-slate-400 whitespace-nowrap">
                   소진경보

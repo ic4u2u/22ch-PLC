@@ -27,6 +27,7 @@ import {
   getUiText,
   getUnitLabel,
   isChannelDepleted,
+  pickActiveSupplyChannel,
 } from "./types";
 
 interface CardCommonProps {
@@ -46,8 +47,9 @@ interface CardCommonProps {
 
 function getStandaloneCylinderVisual(ch: ChannelData) {
   const phys = getGasPhysicsMeta(ch.gasCode, ch.pressureBar, ch.maxBar);
-  // 잔량 %는 상단 공급압력 %와 같은 단순 압력비(getPressurePercent) 기준
-  const pct = ch.pressureUnavailable ? 0 : getPressurePercent(ch.pressureBar, ch.maxBar);
+  // 잔량 %는 상단 공급압력 %와 같은 단순 압력비(getPressurePercent) 기준 (미연결은 0%)
+  const pct =
+    ch.pressureUnavailable || ch.isUnwiredSensor ? 0 : getPressurePercent(ch.pressureBar, ch.maxBar);
   const display = getCylinderDisplayState(ch, "STANDALONE");
   const base = {
     pct,
@@ -61,14 +63,20 @@ function getStandaloneCylinderVisual(ch: ChannelData) {
       return { ...base, top: "#c084fc", bottom: "#6b21a8", stroke: "#a855f7", text: "text-purple-300", badge: "점검중" };
     case "WAITING":
       return { ...base, top: "#475569", bottom: "#1e293b", stroke: "#64748b", text: "text-slate-300", badge: "실측대기" };
+    case "UNWIRED":
+      return { ...base, top: "#64748b", bottom: "#1e293b", stroke: "#94a3b8", text: "text-slate-300", badge: "미연결" };
     case "FAULT":
       return { ...base, top: "#c084fc", bottom: "#6b21a8", stroke: "#a855f7", text: "text-purple-300", badge: "센서점검" };
     case "REPLACE":
       return { ...base, top: "#fb7185", bottom: "#be123c", stroke: "#ef4444", text: "text-rose-300", badge: "교체필요" };
     case "WARN":
       return { ...base, top: "#fbbf24", bottom: "#b45309", stroke: "#f59e0b", text: "text-amber-300", badge: "주의" };
+    case "STANDBY":
+      return { ...base, top: "#475569", bottom: "#1e293b", stroke: "#64748b", text: "text-slate-300", badge: "대기중" };
+    case "SUPPLY":
+    case "NORMAL":
     default:
-      return { ...base, top: "#38bdf8", bottom: "#0284c7", stroke: "#0ea5e9", text: "text-emerald-300", badge: "정상" };
+      return { ...base, top: "#38bdf8", bottom: "#0284c7", stroke: "#0ea5e9", text: "text-emerald-300", badge: "공급중" };
   }
 }
 
@@ -79,8 +87,9 @@ function getCylinderVisual(ch: ChannelData) {
   if (mode === "STANDALONE") return getStandaloneCylinderVisual(ch);
 
   const phys = getGasPhysicsMeta(ch.gasCode, ch.pressureBar, ch.maxBar);
-  // 잔량 %는 상단 공급압력 %와 같은 단순 압력비(getPressurePercent) 기준
-  const pct = ch.pressureUnavailable ? 0 : getPressurePercent(ch.pressureBar, ch.maxBar);
+  // 잔량 %는 상단 공급압력 %와 같은 단순 압력비(getPressurePercent) 기준 (미연결은 0%)
+  const pct =
+    ch.pressureUnavailable || ch.isUnwiredSensor ? 0 : getPressurePercent(ch.pressureBar, ch.maxBar);
 
   // 압력값이 없는 상태(모의 PLC 수신 차단 · 가상데이터 OFF 등) → 회색 '실측대기' 표시
   if (ch.pressureUnavailable) {
@@ -126,6 +135,18 @@ function getCylinderVisual(ch: ChannelData) {
     };
   }
 
+  if (ch.isUnwiredSensor) {
+    return {
+      pct,
+      zFactor: phys.zFactor,
+      physicsLabel: phys.physicsLabel,
+      top: "#64748b",
+      bottom: "#1e293b",
+      stroke: "#94a3b8",
+      text: "text-slate-300",
+      badge: "미연결",
+    };
+  }
   if (ch.status === "SENSOR_FAULT") {
     return {
       pct,
@@ -212,24 +233,16 @@ export function OneScreenCylinderCard({
 
   const visA = getCylinderVisual(chA);
   const visB = getCylinderVisual(chB);
-  // 단독(소진경보 단독) 모드: 밸브 OPEN/CLOSE를 상태 표시에 쓰지 않습니다.
-  const standalone = (chA.depletionAlarmMode ?? "STANDALONE") !== "PLC_LINKED";
-  const isAOpen = !standalone && chA.valveState === 0;
-  const isBOpen = !standalone && chB.valveState === 0;
-  // 단독 모드의 '공급압력' 표시 기준: 사용 가능(점검중·미사용 아님)한 A/B 중 압력이 높은 쪽, 둘 다 불가면 A
-  const aState = standalone ? getCylinderDisplayState(chA, "STANDALONE") : null;
-  const bState = standalone ? getCylinderDisplayState(chB, "STANDALONE") : null;
-  const aUsable = Boolean(aState && aState.inService && !aState.unavailable);
-  const bUsable = Boolean(bState && bState.inService && !bState.unavailable);
-  const preferredIsA = standalone
-    ? aUsable && bUsable
-      ? chA.pressureBar >= chB.pressureBar
-      : aUsable
-        ? true
-        : bUsable
-          ? false
-          : true
-    : isAOpen;
+  const mode: DepletionAlarmMode =
+    (chA.depletionAlarmMode ?? "STANDALONE") === "PLC_LINKED" ? "PLC_LINKED" : "STANDALONE";
+  // 두 모드 공통: 실제 밸브 OPEN(공급중) 실린더를 표시합니다.
+  const dispA = getCylinderDisplayState(chA, mode);
+  const dispB = getCylinderDisplayState(chB, mode);
+  const isAOpen = dispA.isOpen;
+  const isBOpen = dispB.isOpen;
+  // 공급압력 표시 기준: 실제 공급중 실린더(없으면 사용 가능한 대기 실린더) — 두 모드 동일해 모드 토글 시 숫자 점프 없음
+  const activePick = pickActiveSupplyChannel(chA, chB, mode);
+  const preferredIsA = activePick.side === "A";
 
   const hasDanger = chA.status === "DANGER" || chB.status === "DANGER";
   const hasFault =
@@ -268,25 +281,23 @@ export function OneScreenCylinderCard({
           >
             {meta.bankCode}
           </span>
-          {standalone ? (
-            <span className="shrink-0 inline-flex items-center gap-1 rounded-md border border-slate-500/70 bg-slate-800/90 px-2 py-0.5 text-[11px] font-black text-slate-200 whitespace-nowrap">
-              ⚖ 압력 기준
-            </span>
-          ) : (
-            <span
-              className={`shrink-0 inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-black whitespace-nowrap ${
-                isAOpen
-                  ? "bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 shadow-[0_0_12px_rgba(251,191,36,0.65)] ring-1 ring-amber-200"
-                  : "bg-gradient-to-r from-cyan-400 to-emerald-400 text-slate-950 shadow-[0_0_12px_rgba(52,211,153,0.65)] ring-1 ring-cyan-200"
-              }`}
-            >
+          <span
+            className={`shrink-0 inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-black whitespace-nowrap ${
+              isAOpen
+                ? "bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 shadow-[0_0_12px_rgba(251,191,36,0.65)] ring-1 ring-amber-200"
+                : isBOpen
+                  ? "bg-gradient-to-r from-cyan-400 to-emerald-400 text-slate-950 shadow-[0_0_12px_rgba(52,211,153,0.65)] ring-1 ring-cyan-200"
+                  : "border border-slate-600 bg-slate-800/90 text-slate-300"
+            }`}
+          >
+            {isAOpen || isBOpen ? (
               <span className="relative flex h-2 w-2">
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-slate-950 opacity-75" />
                 <span className="relative inline-flex rounded-full h-2 w-2 bg-slate-950" />
               </span>
-              {isAOpen ? "◀ A공급" : "B공급 ▶"}
-            </span>
-          )}
+            ) : null}
+            {isAOpen ? "◀ A공급" : isBOpen ? "B공급 ▶" : "공급 없음"}
+          </span>
         </div>
         <div
           className="text-xs sm:text-[13px] font-black text-white tracking-tight break-keep leading-tight"
@@ -371,13 +382,7 @@ export function OneScreenCylinderCard({
                 : "border border-slate-600 bg-slate-800/90 text-slate-300 hover:bg-emerald-500 hover:text-slate-950"
             }`}
           >
-            {standalone
-              ? chA.valveState === 0
-                ? "밸브 닫기"
-                : "밸브 열기"
-              : isAOpen
-                ? uiText.supplying
-                : uiText.standby}
+            {isAOpen ? uiText.supplying : uiText.standby}
           </button>
         </div>
 
@@ -423,16 +428,16 @@ export function OneScreenCylinderCard({
             <path
               d="M 35 49 C 18 44, 50 40, 54 36"
               fill="none"
-              stroke={standalone ? visA.top : isAOpen ? visA.top : "#475569"}
-              strokeWidth={standalone || isAOpen ? "2.5" : "1.5"}
-              strokeDasharray={standalone ? "none" : isAOpen ? "none" : "2,2"}
+              stroke={isAOpen ? visA.top : "#475569"}
+              strokeWidth={isAOpen ? "2.5" : "1.5"}
+              strokeDasharray={isAOpen ? "none" : "2,2"}
             />
             <path
               d="M 105 49 C 122 44, 90 40, 86 36"
               fill="none"
-              stroke={standalone ? visB.top : isBOpen ? visB.top : "#475569"}
-              strokeWidth={standalone || isBOpen ? "2.5" : "1.5"}
-              strokeDasharray={standalone ? "none" : isBOpen ? "none" : "2,2"}
+              stroke={isBOpen ? visB.top : "#475569"}
+              strokeWidth={isBOpen ? "2.5" : "1.5"}
+              strokeDasharray={isBOpen ? "none" : "2,2"}
             />
           </svg>
 
@@ -538,13 +543,7 @@ export function OneScreenCylinderCard({
                 : "border border-slate-600 bg-slate-800/90 text-slate-300 hover:bg-emerald-500 hover:text-slate-950"
             }`}
           >
-            {standalone
-              ? chB.valveState === 0
-                ? "밸브 닫기"
-                : "밸브 열기"
-              : isBOpen
-                ? uiText.supplying
-                : uiText.standby}
+            {isBOpen ? uiText.supplying : uiText.standby}
           </button>
         </div>
       </div>
@@ -581,25 +580,17 @@ export function MasterAlarmCard({
   const meta = getBankFacilityMeta(bankNum);
   const visA = getCylinderVisual(chA);
   const visB = getCylinderVisual(chB);
-  // 단독(소진경보 단독) 모드: 밸브 OPEN/CLOSE를 상태 표시에 쓰지 않습니다.
-  const standalone = (chA.depletionAlarmMode ?? "STANDALONE") !== "PLC_LINKED";
-  const isAOpen = !standalone && chA.valveState === 0;
-  const isBOpen = !standalone && chB.valveState === 0;
-  // 단독 모드의 현재압력 표시: 사용 가능한 A/B 중 압력이 높은 쪽, 둘 다 불가면 A
-  const aState = standalone ? getCylinderDisplayState(chA, "STANDALONE") : null;
-  const bState = standalone ? getCylinderDisplayState(chB, "STANDALONE") : null;
-  const aUsable = Boolean(aState && aState.inService && !aState.unavailable);
-  const bUsable = Boolean(bState && bState.inService && !bState.unavailable);
-  const preferredIsA = standalone
-    ? aUsable && bUsable
-      ? chA.pressureBar >= chB.pressureBar
-      : aUsable
-        ? true
-        : bUsable
-          ? false
-          : true
-    : isAOpen;
-  const preferredCh = preferredIsA ? chA : chB;
+  // 두 모드 공통: 실제 밸브 OPEN(공급중) 실린더를 표시합니다.
+  const mode: DepletionAlarmMode =
+    (chA.depletionAlarmMode ?? "STANDALONE") === "PLC_LINKED" ? "PLC_LINKED" : "STANDALONE";
+  const dispA = getCylinderDisplayState(chA, mode);
+  const dispB = getCylinderDisplayState(chB, mode);
+  const isAOpen = dispA.isOpen;
+  const isBOpen = dispB.isOpen;
+  // 현재압력 표시: 실제 공급중 실린더(없으면 사용 가능한 대기 실린더) — 두 모드 동일
+  const activePick = pickActiveSupplyChannel(chA, chB, mode);
+  const preferredIsA = activePick.side === "A";
+  const preferredCh = activePick.channel;
   const preferredPct = preferredIsA ? visA.pct : visB.pct;
 
   return (
@@ -626,25 +617,23 @@ export function MasterAlarmCard({
             {displayGasName}
           </span>
         </div>
-        {standalone ? (
-          <span className="shrink-0 inline-flex items-center gap-1.5 rounded-lg border border-slate-500/70 bg-slate-800/90 px-2.5 py-1 text-xs sm:text-sm font-black text-slate-200 whitespace-nowrap">
-            ⚖ 압력 기준
-          </span>
-        ) : (
-          <span
-            className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs sm:text-sm font-black whitespace-nowrap ${
-              isAOpen
-                ? "bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 shadow-[0_0_14px_rgba(251,191,36,0.65)] ring-2 ring-amber-200"
-                : "bg-gradient-to-r from-cyan-400 to-emerald-400 text-slate-950 shadow-[0_0_14px_rgba(52,211,153,0.65)] ring-2 ring-cyan-200"
-            }`}
-          >
+        <span
+          className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs sm:text-sm font-black whitespace-nowrap ${
+            isAOpen
+              ? "bg-gradient-to-r from-amber-400 to-yellow-300 text-slate-950 shadow-[0_0_14px_rgba(251,191,36,0.65)] ring-2 ring-amber-200"
+              : isBOpen
+                ? "bg-gradient-to-r from-cyan-400 to-emerald-400 text-slate-950 shadow-[0_0_14px_rgba(52,211,153,0.65)] ring-2 ring-cyan-200"
+                : "border border-slate-600 bg-slate-800/90 text-slate-300"
+          }`}
+        >
+          {isAOpen || isBOpen ? (
             <span className="relative flex h-2.5 w-2.5">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-slate-950 opacity-75" />
               <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-slate-950" />
             </span>
-            {isAOpen ? "◀ A공급" : "B공급 ▶"}
-          </span>
-        )}
+          ) : null}
+          {isAOpen ? "◀ A공급" : isBOpen ? "B공급 ▶" : "공급 없음"}
+        </span>
       </div>
 
       {/* 본문: 좌측 A실린더/B실린더 그래픽 & 우측 초대형 현재압력/절체압력/예고압력 디지털 패널 */}
@@ -770,13 +759,7 @@ export function MasterAlarmCard({
                     : "border border-slate-600 bg-slate-900 text-slate-400"
                 }`}
               >
-                {standalone
-                  ? chA.valveState === 0
-                    ? "밸브 닫기"
-                    : "밸브 열기"
-                  : isAOpen
-                    ? "공급중"
-                    : "예비대기"}
+                {isAOpen ? "공급중" : "예비대기"}
               </button>
               <div className="mt-1.5 rounded bg-slate-900/90 px-1.5 py-0.5 text-center text-[10px] font-bold text-slate-300 font-mono whitespace-nowrap">
                 {chA.remainingText}
@@ -796,13 +779,7 @@ export function MasterAlarmCard({
                     : "border border-slate-600 bg-slate-900 text-slate-400"
                 }`}
               >
-                {standalone
-                  ? chB.valveState === 0
-                    ? "밸브 닫기"
-                    : "밸브 열기"
-                  : isBOpen
-                    ? "공급중"
-                    : "예비대기"}
+                {isBOpen ? "공급중" : "예비대기"}
               </button>
               <div className="mt-1.5 rounded bg-slate-900/90 px-1.5 py-0.5 text-center text-[10px] font-bold text-slate-300 font-mono whitespace-nowrap">
                 {chB.remainingText}
@@ -817,7 +794,7 @@ export function MasterAlarmCard({
             <div className="shrink-0">
               <div className="text-sm font-black text-cyan-300 whitespace-nowrap">현재압력</div>
               <div className="text-[10px] text-slate-400 whitespace-nowrap">
-                {standalone ? "압력 기준" : "공급중"} ({preferredIsA ? "A실린더" : "B실린더"})
+                공급중 ({preferredIsA ? "A실린더" : "B실린더"})
               </div>
             </div>
             <div className="font-mono tabular-nums text-2xl sm:text-3xl font-black tracking-tight text-white whitespace-nowrap">
