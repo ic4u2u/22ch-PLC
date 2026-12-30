@@ -32,7 +32,7 @@ const {
   isUsingDefaultPin,
   isValidChannelId,
 } = require("./lib/security");
-const { evaluateChannels, evaluateBanksAndSwitch } = require("./lib/smart-ai-engine");
+const { evaluateChannels, evaluateBanksAndSwitch, resetCabinetStartTracking } = require("./lib/smart-ai-engine");
 const { executeSafeValveSwitch } = require("./lib/safety-interlock");
 const {
   recordChannelSnapshot,
@@ -915,6 +915,11 @@ wss.on("connection", (ws, req) => {
           b.id === payload.id ? { ...b, ...payload.updates } : b
         );
         setSetting("bank_configs", updated);
+        // 하단 5개 외부 캐비닛(6~10번 뱅크) 시작 뱅크를 다시 선택하면 기준압·디바운스 추적을 초기화
+        // (같은 값을 다시 골라 '찾는 중'을 재시작하는 경우도 포함)
+        if (payload.updates && payload.updates.cabinetStartMode !== undefined) {
+          resetCabinetStartTracking(payload.id);
+        }
         logAudit(
           actorTag,
           "BANK_CONFIG",

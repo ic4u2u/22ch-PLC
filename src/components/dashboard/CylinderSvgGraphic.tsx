@@ -17,6 +17,7 @@ import {
   formatPressureByUnit,
   getBankFacilityMeta,
   getCylinderDisplayState,
+  getCylinderOperationStatus,
   getDisplayGasName,
   getGasPhysicsMeta,
   getPressurePercent,
@@ -119,8 +120,8 @@ export default function CylinderPairCard({
         badge: "🔌 미연결",
       };
     }
-    // 소진경보(단독) 운영 상태: 점검중 / 사용안함
-    const opStatus = ch.depletionAlarmMode === "PLC_LINKED" ? "NORMAL" : ch.operationStatus;
+    // 운영 상태: 점검중 / 사용안함 (PLC연동에서는 하단 5개 외부 캐비닛만 적용 — v2.28)
+    const opStatus = getCylinderOperationStatus(ch, "PLC_LINKED");
     if (opStatus === "UNUSED") {
       return {
         top: "#64748b",

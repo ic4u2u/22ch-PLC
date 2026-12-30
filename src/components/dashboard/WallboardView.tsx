@@ -11,6 +11,7 @@
 import React, { useState, useEffect } from "react";
 import {
   APP_UPDATE_STAMP,
+  BankConfig,
   ChannelData,
   DepletionAlarmMode,
   DiagnosticsData,
@@ -26,7 +27,7 @@ import {
 import CylinderPairCard from "./CylinderSvgGraphic";
 import FloorplanTab from "./FloorplanTab";
 import GasFilterBar from "./GasFilterBar";
-import SimpleMonitorView from "./SimpleMonitorView";
+import SimpleMonitorView, { CabinetQuickUpdate } from "./SimpleMonitorView";
 import TvSafetyHudCard from "./TvSafetyHudCard";
 import {
   MasterAlarmCard,
@@ -47,6 +48,14 @@ type ThemeStyle = "NEON_DARK" | "OLED_BLACK" | "INDUSTRIAL_STEEL";
 
 interface WallboardViewProps {
   channels: ChannelData[];
+  /** 뱅크 설정 (하단 5개 외부 캐비닛 시작 뱅크 표시·우클릭 빠른 설정용) */
+  banks?: BankConfig[];
+  /** 하단 5개 외부 캐비닛 우클릭 빠른 상태 변경 (PIN 잠금 없이 저장·브로드캐스트) */
+  onCabinetQuickUpdate?: (
+    bankId: string,
+    updates: CabinetQuickUpdate,
+    detail: string
+  ) => void;
   unit: PressureUnit;
   onChangeUnit?: (u: PressureUnit) => void;
   langMode?: LanguageMode;
@@ -72,6 +81,8 @@ interface WallboardViewProps {
 
 export default function WallboardView({
   channels,
+  banks = [],
+  onCabinetQuickUpdate,
   unit,
   onChangeUnit,
   langMode = "KO",
@@ -263,6 +274,8 @@ export default function WallboardView({
         <SimpleMonitorView
           allPairs={allPairs}
           channels={channels}
+          banks={banks}
+          onCabinetQuickUpdate={onCabinetQuickUpdate}
           diagnostics={diagnostics}
           unit={unit}
           langMode={langMode}

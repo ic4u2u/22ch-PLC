@@ -217,6 +217,8 @@ export const INITIAL_CHANNELS: ChannelData[] = Array.from({ length: 22 }, (_, id
       ? "절체임박 17:15"
       : "절체예상 21:40",
     remainingMinutesTotal: isOpenSide ? (id === 1 ? 12 : 270) : 480,
+    // 하단 5개 외부 캐비닛(6~10번 뱅크, CH-11~CH-20) — PLC연동에서도 운영상태·시작뱅크가 적용되는 뱅크
+    isExternalCabinet: bankIdx >= 5 && bankIdx <= 9,
   };
 });
 
@@ -245,6 +247,8 @@ export const INITIAL_BANKS: BankConfig[] = Array.from({ length: 11 }, (_, idx) =
     standbyEmptyWarn: false,
     standbyReady: true,
     switchingRemainingSec: null,
+    isExternalCabinet: idx >= 5 && idx <= 9,
+    cabinetStartMode: activeSide,
   };
 });
 

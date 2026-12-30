@@ -191,6 +191,7 @@ function createDefaultBankConfigs() {
       mxFixedSec: 2.5, // Auto 모드 고정 지연시간 MX (초)
       computedAiN: 1.8, // Smart AI 실시간 산출 지연시간 N (초)
       outputVoltage: 13.5, // 밸브 구동 출력전압 (12.0 ~ 15.0V, 0.1단위)
+      cabinetStartMode: "A", // 하단 5개 외부 캐비닛(6~10번) 시작 뱅크: "A" A 공급중 | "B" B 공급중 | "AUTO_FIND" 찾는 중
     };
   });
 }

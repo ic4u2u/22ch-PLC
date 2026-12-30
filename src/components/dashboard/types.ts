@@ -10,6 +10,29 @@ export type LanguageMode = "KO" | "EN";
 export type BubbleSpeedMode = "NORMAL" | "SLOW";
 export type DepletionAlarmMode = "STANDALONE" | "PLC_LINKED"; // 단독(7/5bar 이하) | PLC연동(PLC 소진비트 OR 실측 7/5bar 이하 — 페일세이프)
 export type CylinderOperationStatus = "NORMAL" | "MAINTENANCE" | "UNUSED"; // 정상운영 | 점검중 | 사용안함
+export type CabinetStartMode = "A" | "B" | "AUTO_FIND"; // 하단 5개 외부 캐비닛 시작 뱅크: A 공급중 | B 공급중 | 찾는 중
+
+/**
+ * 하단 5개 외부 캐비닛(6~10번 뱅크) 시작 뱅크 선택 버튼 표기
+ */
+export function getCabinetStartModeLabel(mode: CabinetStartMode): string {
+  if (mode === "B") return "B 공급중";
+  if (mode === "AUTO_FIND") return "찾는 중";
+  return "A 공급중";
+}
+
+/**
+ * 뱅크 설정에 저장된 시작 뱅크 값을 정규화합니다.
+ *  · cabinetStartMode가 없으면(구 버전 DB) 현재 공급 측(activeSide)을 그대로 사용해 기존 동작을 보존합니다.
+ */
+export function resolveCabinetStartMode(bank: {
+  cabinetStartMode?: CabinetStartMode;
+  activeSide?: "A" | "B";
+}): CabinetStartMode {
+  const mode = bank.cabinetStartMode;
+  if (mode === "A" || mode === "B" || mode === "AUTO_FIND") return mode;
+  return bank.activeSide === "B" ? "B" : "A";
+}
 
 /**
  * 실린더 운영 상태 한글 표기 (팝업 선택 버튼 및 메인 창 상태 표시 공통)
@@ -31,10 +54,10 @@ export function getOperationStatusOptionLabel(status: CylinderOperationStatus): 
 
 // 상용 버전 정식 출시 전까지 화면 상단에 표시할 최신 버전 및 업데이트 일시 스탬프
 // SSR과 클라이언트 번들 간 텍스트 불일치(React #418)를 막기 위해 고정 상수로 관리합니다.
-const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-22 19:55";
+const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-31 08:00";
 
 export const APP_UPDATE_STAMP =
-  `v2.27 · 업데이트: ${BUILD_DATE_STAMP} (PLC연동 모드 0%·저압 정상 오표시 수정 — 소진 판정 페일세이프)`;
+  `v2.28 · 업데이트: ${BUILD_DATE_STAMP} (하단 5개 캐비닛 PLC연동 단독동작·우클릭 빠른설정·시작뱅크 0.2bar 절체)`;
 
 export type FacilityZone = "CABINET" | "AUTO_CHANGE";
 
@@ -90,7 +113,7 @@ export interface ChannelData {
   isExternalCabinet?: boolean;
   plcEmptyAlarm?: boolean;
   depletionAlarmMode?: DepletionAlarmMode;
-  operationStatus?: CylinderOperationStatus; // 소진경보(단독) 모드에서만 적용: 정상운영/점검중/사용안함
+  operationStatus?: CylinderOperationStatus; // 정상운영/점검중/사용안함 — 단독 모드 전체 + 하단 5개 외부 캐비닛(isExternalCabinet)은 PLC연동에서도 적용
   isUnwiredSensor?: boolean;
   supplySwitchOn?: boolean;
   // 모의 PLC 수신 차단(가상데이터 OFF) 등으로 실측 압력값이 없는 상태 → 화면에 "--.-"로 표시
@@ -98,23 +121,25 @@ export interface ChannelData {
 }
 
 /**
- * 소진경보(단독) 모드에서 실린더 운영 상태(점검중·사용안함)를 반환
- * - PLC 연동 모드에서는 실린더 운영상태(점검중·사용안함)를 적용하지 않으므로 항상 "NORMAL"로 취급합니다.
+ * 실린더 운영 상태(점검중·사용안함)를 반환
+ * - 단독 모드: 모든 뱅크에서 운영상태를 적용합니다.
+ * - PLC 연동 모드: 하단 5개 외부 캐비닛(isExternalCabinet, 6~10번 뱅크)은 단독 모드와 동일하게 운영상태를 적용하고,
+ *   그 외 뱅크(1~5·11번)는 기존과 같이 운영상태를 적용하지 않으므로 항상 "NORMAL"로 취급합니다.
  */
 export function getCylinderOperationStatus(
-  ch: Pick<ChannelData, "operationStatus">,
+  ch: Pick<ChannelData, "operationStatus" | "isExternalCabinet">,
   mode: DepletionAlarmMode = "STANDALONE"
 ): CylinderOperationStatus {
-  if (mode !== "STANDALONE") return "NORMAL";
+  if (mode !== "STANDALONE" && !ch.isExternalCabinet) return "NORMAL";
   const status = ch.operationStatus;
   return status === "MAINTENANCE" || status === "UNUSED" ? status : "NORMAL";
 }
 
 /**
- * 소진경보(단독) 모드에서 점검중·사용안함 실린더는 소진/교체필요 알람 판정에서 제외
+ * 점검중·사용안함 실린더는 소진/교체필요 알람 판정과 공급/대기 전환에서 제외
  */
 export function isCylinderInService(
-  ch: Pick<ChannelData, "operationStatus">,
+  ch: Pick<ChannelData, "operationStatus" | "isExternalCabinet">,
   mode: DepletionAlarmMode = "STANDALONE"
 ): boolean {
   return getCylinderOperationStatus(ch, mode) === "NORMAL";
@@ -135,6 +160,7 @@ export function isChannelDepleted(
     | "dangerBar"
     | "plcEmptyAlarm"
     | "operationStatus"
+    | "isExternalCabinet"
     | "isUnwiredSensor"
     | "pressureUnavailable"
   >,
@@ -142,12 +168,13 @@ export function isChannelDepleted(
 ): boolean {
   if (ch.isUnwiredSensor) return false;
   if (ch.pressureUnavailable) return false;
+  // 점검중·사용안함 실린더는 소진/교체필요 판정에서 제외
+  //  · 단독 모드: 모든 뱅크 / PLC연동: 하단 5개 외부 캐비닛(isExternalCabinet)만 적용
+  if (!isCylinderInService(ch, mode)) {
+    return false;
+  }
   if (mode === "PLC_LINKED") {
     return Boolean(ch.plcEmptyAlarm) || ch.pressureBar <= (ch.dangerBar || 7);
-  }
-  // 소진경보(단독) 모드에서 점검중·사용안함 실린더는 소진/교체필요 판정에서 제외
-  if (ch.operationStatus === "MAINTENANCE" || ch.operationStatus === "UNUSED") {
-    return false;
   }
   return ch.pressureBar <= (ch.dangerBar || 7);
 }
@@ -213,6 +240,7 @@ export function getCylinderDisplayState(
     | "warnBar"
     | "plcEmptyAlarm"
     | "operationStatus"
+    | "isExternalCabinet"
     | "pressureUnavailable"
     | "isUnwiredSensor"
   >,
@@ -278,6 +306,7 @@ export function pickActiveSupplyChannel<
     | "warnBar"
     | "plcEmptyAlarm"
     | "operationStatus"
+    | "isExternalCabinet"
     | "pressureUnavailable"
     | "isUnwiredSensor"
   >
@@ -337,6 +366,8 @@ export interface BankConfig {
   isExternalCabinet?: boolean;
   supplySwitchOn?: boolean;
   plcSupplySwitchAddr?: string | null;
+  /** 하단 5개 외부 캐비닛(6~10번 뱅크) 시작 뱅크 선택: A 공급중 | B 공급중 | 찾는 중 */
+  cabinetStartMode?: CabinetStartMode;
 }
 
 /**

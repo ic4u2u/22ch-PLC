@@ -10,6 +10,8 @@
 
 import React, { useState, useEffect } from "react";
 import {
+  BankConfig,
+  CabinetStartMode,
   ChannelData,
   CylinderOperationStatus,
   DepletionAlarmMode,
@@ -17,11 +19,13 @@ import {
   PressureUnit,
   formatChannelPressure,
   formatPressureByUnit,
+  getCabinetStartModeLabel,
   getCylinderOperationStatus,
   getGasPhysicsMeta,
   getOperationStatusLabel,
   getOperationStatusOptionLabel,
   getUnitLabel,
+  resolveCabinetStartMode,
 } from "./types";
 
 export { PinAuthModal } from "./PinAuthModal";
@@ -174,7 +178,15 @@ interface ChannelDetailModalProps {
   unit: PressureUnit;
   depletionAlarmMode?: DepletionAlarmMode;
   bankChannels?: { chA: ChannelData | null; chB: ChannelData | null };
+  /** 선택된 채널이 속한 뱅크 설정 (하단 5개 외부 캐비닛 시작 뱅크 선택용) */
+  bank?: BankConfig | null;
   onClose: () => void;
+  /** 뱅크 설정 저장 (시작 뱅크 cabinetStartMode · activeSide) — PIN 잠금 대상 아님 */
+  onUpdateBank?: (
+    bankId: string,
+    updates: Partial<BankConfig>,
+    detail: string
+  ) => void;
   onUpdateChannel: (
     id: number,
     updates: Partial<ChannelData>,
@@ -190,7 +202,9 @@ export function ChannelDetailModal({
   unit,
   depletionAlarmMode = "STANDALONE",
   bankChannels,
+  bank = null,
   onClose,
+  onUpdateBank,
   onUpdateChannel,
 }: ChannelDetailModalProps) {
   const [confirmZero, setConfirmZero] = useState(false);
@@ -213,6 +227,11 @@ export function ChannelDetailModal({
   }, [channel?.id, channel?.maxBar, channel?.warnBar, channel?.dangerBar]);
 
   if (!channel) return null;
+
+  // 하단 5개 외부 캐비닛(6~10번 뱅크) — PLC 연동에서도 운영상태·시작 뱅크가 적용됩니다.
+  const isExternalCabinet = Boolean(channel.isExternalCabinet);
+  const cabinetStartMode = bank && isExternalCabinet ? resolveCabinetStartMode(bank) : null;
+  const showOperationStatus = depletionAlarmMode === "STANDALONE" || isExternalCabinet;
 
   // 순수 SVG 최근 1분 트렌드 + Hugging Face Chronos-Bolt/Granite-TTM 스타일 P10~P90 예측 신뢰구간(Quantile Band)
   const phys = getGasPhysicsMeta(channel.gasCode, channel.pressureBar, channel.maxBar);
@@ -286,19 +305,26 @@ export function ChannelDetailModal({
           </button>
         </div>
 
-        {depletionAlarmMode === "STANDALONE" && (
+        {showOperationStatus && (
           <div className="mt-3 rounded-2xl border border-slate-700 bg-slate-950/90 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-bold text-emerald-300">
-                🔧 실린더 운영 상태 (소진경보 단독 모드 · A실린더 / B실린더)
+                🔧 실린더 운영 상태 (
+                {isExternalCabinet
+                  ? "단독 모드 · 하단 5개 외부 캐비닛 공통"
+                  : "소진경보 단독 모드"}{" "}
+                · A실린더 / B실린더)
               </div>
               <span className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
-                소진경보 [단독] 선택 시 적용
+                {isExternalCabinet
+                  ? "단독 모드 및 하단 5개 캐비닛 적용"
+                  : "소진경보 [단독] 선택 시 적용"}
               </span>
             </div>
             <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
               점검중·사용안함으로 지정한 실린더는 메인 창에 <strong className="text-white">점검중</strong> ·{" "}
               <strong className="text-white">미사용</strong>으로 표시되고 교체필요(소진) 알람 판정에서 제외됩니다.
+              {isExternalCabinet && " PLC 연동 모드에서도 동일하게 적용되며, 공급/대기 절체 대상에서도 제외됩니다."}
             </p>
             <div className="mt-3 space-y-2.5">
               {([
@@ -306,7 +332,7 @@ export function ChannelDetailModal({
                 { side: "B" as const, target: bankChannels?.chB ?? (channel.side === "B" ? channel : null) },
               ]).map(({ side, target }) => {
                 const current = target
-                  ? getCylinderOperationStatus(target, "STANDALONE")
+                  ? getCylinderOperationStatus(target, depletionAlarmMode)
                   : "NORMAL";
                 return (
                   <div
@@ -359,6 +385,63 @@ export function ChannelDetailModal({
                       )}
                     </div>
                   </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* 하단 5개 외부 캐비닛(6~10번 뱅크) 시작 뱅크 선택: A 공급중 / B 공급중 / 찾는 중 */}
+        {isExternalCabinet && bank && cabinetStartMode && (
+          <div className="mt-3 rounded-2xl border border-amber-500/50 bg-amber-950/20 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold text-amber-200">
+                🚀 시작 뱅크 (하단 5개 외부 캐비닛 · A 공급중 / B 공급중 / 찾는 중)
+              </div>
+              <span className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                현재: {getCabinetStartModeLabel(cabinetStartMode)}
+              </span>
+            </div>
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+              · <strong className="text-white">A/B 공급중</strong>: 공급 측 압력이 멈추고 반대쪽이 기준압 대비 0.2 bar
+              이상 내려가면(2~3초 유지 확인) 반대쪽으로 자동 절체합니다.
+              <br />
+              · <strong className="text-white">찾는 중</strong>: A/B 중 먼저 기준압 대비 0.2 bar 이상 내려가는 쪽을
+              공급중으로 확정합니다.
+            </p>
+            <div className="mt-3 grid grid-cols-3 gap-2">
+              {(["A", "B", "AUTO_FIND"] as CabinetStartMode[]).map((mode) => {
+                const active = cabinetStartMode === mode;
+                const activeCls =
+                  mode === "AUTO_FIND"
+                    ? "border-amber-300 bg-amber-400 text-slate-950"
+                    : "border-emerald-300 bg-emerald-500 text-slate-950";
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    disabled={!onUpdateBank}
+                    onClick={() => {
+                      if (!onUpdateBank) return;
+                      if (active && mode !== "AUTO_FIND") return;
+                      const bankUpdates: Partial<BankConfig> =
+                        mode === "AUTO_FIND"
+                          ? { cabinetStartMode: "AUTO_FIND" }
+                          : { cabinetStartMode: mode, activeSide: mode };
+                      onUpdateBank(
+                        bank.id,
+                        bankUpdates,
+                        `${bank.id} 시작 뱅크 변경 (${getCabinetStartModeLabel(cabinetStartMode)} → ${getCabinetStartModeLabel(mode)})`
+                      );
+                    }}
+                    className={`min-h-[42px] rounded-xl border px-2 text-xs font-extrabold transition-all disabled:opacity-40 ${
+                      active
+                        ? activeCls
+                        : "border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
+                    }`}
+                  >
+                    {mode === "AUTO_FIND" ? "🔍 찾는 중" : getCabinetStartModeLabel(mode)}
+                  </button>
                 );
               })}
             </div>

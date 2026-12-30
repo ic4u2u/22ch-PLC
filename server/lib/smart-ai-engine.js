@@ -26,9 +26,54 @@ const bankSwitchTimers = {};
 // (bankConfigs는 매 폴링마다 DB에서 새로 파싱되므로 bank 객체가 아닌 별도 맵에 보관)
 const bankWarnedStandbyEmpty = {};
 
-// 외부 캐비넷 5개 뱅크(A/B 밸브 비트 없음) 전용: 주 실린더 교체압력 이하 시 대기측 기준 압력 추적
-const cabinetStandbyRefBar = {};
-const CABINET_DROP_TRIGGER_BAR = 0.2; // 대기측 압력 0.2 bar 이상 하강 시 대기중 -> 공급중 전환 (노이즈 방지)
+// 외부 캐비넷 5개 뱅크(하단 5개, isExternalCabinet: 6~10번 뱅크 · A/B 밸브 비트 없음) 전용
+// 시작 뱅크(A 공급중 / B 공급중 / 찾는 중) + 0.2 bar 절체 상태 추적
+//  · bank_configs는 매 폴링마다 DB에서 새로 읽으므로 추적 상태는 bank.id 키의 별도 맵에 보관합니다(DB 저장 안 함).
+const cabinetTracking = {};
+const CABINET_DROP_TRIGGER_BAR = 0.2; // 공급이 아닌 쪽(또는 찾는 중 양쪽) 압력이 기준 대비 0.2 bar 이상 하강 시 전환
+const CABINET_STABLE_DELTA_BAR = 0.05; // 공급 측 압력이 '멈췄다'로 보는 직전 틱 대비 변화폭 상한 (±0.1 bar 센서 노이즈 흡수)
+const CABINET_DEBOUNCE_TICKS = 3; // 2~3틱(1초 폴링 기준 2~3초) 연속 확인해야 확정 — 단일 틱 노이즈 오절체 방지
+const CABINET_START_MODES = ["A", "B", "AUTO_FIND"];
+
+/** 뱅크에 저장된 시작 뱅크 값(없으면 구 버전 DB 호환: 현재 공급 측 activeSide) */
+function resolveCabinetStartMode(bank) {
+  const raw = bank ? bank.cabinetStartMode : null;
+  if (CABINET_START_MODES.includes(raw)) return raw;
+  return bank && bank.activeSide === "B" ? "B" : "A";
+}
+
+/** 하단 5개 외부 캐비닛 추적 상태 초기화 (운영자가 시작 뱅크를 다시 선택했을 때 호출) */
+function resetCabinetStartTracking(bankId) {
+  if (bankId === undefined) {
+    Object.keys(cabinetTracking).forEach((k) => delete cabinetTracking[k]);
+    return;
+  }
+  delete cabinetTracking[bankId];
+}
+
+function createCabinetTracking(mode) {
+  return {
+    mode,
+    refA: null,
+    refB: null,
+    prevA: null,
+    prevB: null,
+    dropTicksA: 0,
+    dropTicksB: 0,
+    stableTicksA: 0,
+    stableTicksB: 0,
+  };
+}
+
+/** 외부 캐비닛 압력 감지 대상 여부 — 미결선·실측대기·센서고장·점검중·사용안함 실린더는 제외 */
+function isCabinetCylinderUsable(ch) {
+  if (!ch) return false;
+  if (ch.isUnwiredSensor) return false;
+  if (ch.pressureUnavailable) return false;
+  if (ch.status === "SENSOR_FAULT") return false;
+  if (ch.operationStatus === "MAINTENANCE" || ch.operationStatus === "UNUSED") return false;
+  return true;
+}
 
 /**
  * 24채널 데이터 평가 및 센서 자가 진단 수행
@@ -238,15 +283,170 @@ async function evaluateBanksAndSwitch(
 
     let isAActive = bank.activeSide !== "B";
     if (isCabinetBank) {
-      // 외부 캐비넷 5개 뱅크: PLC에 A/B 밸브·공급스위치 정보가 없으므로
+      // 외부 캐비넷 5개 뱅크(하단 5개): PLC에 A/B 밸브·공급스위치 정보가 없으므로
       // 항상 한쪽만 공급중(0), 반대쪽은 대기중(1)으로 일관되게 표시합니다.
-      const valveA = isAActive ? 0 : 1;
-      const valveB = isAActive ? 1 : 0;
-      chAObj.valveState = valveA;
-      chBObj.valveState = valveB;
-      if (rawValves) {
-        rawValves[chAObj.id - 1] = valveA;
-        rawValves[chBObj.id - 1] = valveB;
+      //  · 시작 뱅크(A 공급중 / B 공급중 / 찾는 중)와 0.2 bar 절체 판정도 여기서 함께 수행합니다.(v2.28)
+      if (bankSwitchTimers[bank.id]) {
+        delete bankSwitchTimers[bank.id];
+      }
+      const debounceTicks = Math.max(1, Number(options.cabinetDebounceTicks) || CABINET_DEBOUNCE_TICKS);
+      const cabinetSwitchBar = Number(bank.switchPressureBar ?? 7.0);
+      const configuredMode = resolveCabinetStartMode(bank);
+      let tracking = cabinetTracking[bank.id];
+      if (!tracking || tracking.mode !== configuredMode) {
+        tracking = createCabinetTracking(configuredMode);
+        cabinetTracking[bank.id] = tracking;
+      }
+
+      const usableA = isCabinetCylinderUsable(chAObj);
+      const usableB = isCabinetCylinderUsable(chBObj);
+
+      // 공급 측을 적용하고 A/B 밸브 상태(0: 공급중, 1: 대기중)를 맞춥니다.
+      const setSide = (side) => {
+        isAActive = side === "A";
+        chAObj.valveState = isAActive ? 0 : 1;
+        chBObj.valveState = isAActive ? 1 : 0;
+        if (rawValves) {
+          rawValves[chAObj.id - 1] = chAObj.valveState;
+          rawValves[chBObj.id - 1] = chBObj.valveState;
+        }
+      };
+
+      if (!usableA && !usableB) {
+        // 양쪽 모두 점검중·사용안함·센서고장·미결선 → 절체 판정 없이 현재 공급 측 표시만 유지
+        setSide(isAActive ? "A" : "B");
+      } else if (usableA !== usableB) {
+        // 한쪽만 감시 가능(다른 쪽은 점검중·사용안함·센서고장·미결선) → 감시 가능한 실린더가 공급 측
+        const onlySide = usableA ? "A" : "B";
+        const oldSide = isAActive ? "A" : "B";
+        setSide(onlySide);
+        let changed = false;
+        if (bank.activeSide !== onlySide) {
+          bank.activeSide = onlySide;
+          changed = true;
+        }
+        if (bank.cabinetStartMode !== onlySide) {
+          // 찾는 중이거나 반대쪽으로 지정돼 있었어도 감시 가능한 쪽을 공급중으로 확정
+          bank.cabinetStartMode = onlySide;
+          changed = true;
+        }
+        if (changed) settingsChanged = true;
+        if (oldSide !== onlySide) {
+          const detailMsg = `[캐비넷 공급측 자동 보정] ${bank.id} (${bank.gasName}) ${oldSide}→${onlySide} 공급 전환 — 반대쪽 실린더가 점검중·사용안함·미결선 상태`;
+          logAudit("SMART-AI", "CABINET_AUTO_SWITCH", bank.id, detailMsg);
+          notifyAlertCallback({
+            level: "INFO",
+            code: "BANK_SWITCHED",
+            bankId: bank.id,
+            channelId: (usableA ? chAObj : chBObj).id,
+            message: detailMsg,
+          });
+        }
+        cabinetTracking[bank.id] = createCabinetTracking(onlySide);
+      } else {
+        // 양쪽 모두 감시 가능 — 시작 뱅크별 0.2 bar 절체 상태 머신
+        const mode = configuredMode;
+        if (mode === "A" || mode === "B") {
+          if ((isAActive ? "A" : "B") !== mode) {
+            // 운영자가 시작 뱅크를 명시적으로 선택(또는 이전 저장값과 불일치) → 즉시 그 측을 공급 측으로
+            setSide(mode);
+            bank.activeSide = mode;
+            settingsChanged = true;
+          }
+        }
+
+        const pA = Number(chAObj.pressureBar || 0);
+        const pB = Number(chBObj.pressureBar || 0);
+        // 1) 기준압(고점) — A/B 각각 독립적으로 지금까지의 최고 압력을 추적
+        if (tracking.refA === null || pA > tracking.refA) tracking.refA = pA;
+        if (tracking.refB === null || pB > tracking.refB) tracking.refB = pB;
+        const dropA = Number((tracking.refA - pA).toFixed(2));
+        const dropB = Number((tracking.refB - pB).toFixed(2));
+        // 2) 기준압 대비 0.2 bar 이상 하강이 연속된 틱 카운터
+        tracking.dropTicksA = dropA >= CABINET_DROP_TRIGGER_BAR ? tracking.dropTicksA + 1 : 0;
+        tracking.dropTicksB = dropB >= CABINET_DROP_TRIGGER_BAR ? tracking.dropTicksB + 1 : 0;
+        // 3) 직전 틱 대비 변화폭 |Δ| <= 0.05 bar → '압력이 멈췄다' 연속 틱 카운터
+        tracking.stableTicksA =
+          tracking.prevA !== null && Math.abs(tracking.prevA - pA) <= CABINET_STABLE_DELTA_BAR
+            ? tracking.stableTicksA + 1
+            : 0;
+        tracking.stableTicksB =
+          tracking.prevB !== null && Math.abs(tracking.prevB - pB) <= CABINET_STABLE_DELTA_BAR
+            ? tracking.stableTicksB + 1
+            : 0;
+        tracking.prevA = pA;
+        tracking.prevB = pB;
+
+        const aDropping = tracking.dropTicksA >= debounceTicks;
+        const bDropping = tracking.dropTicksB >= debounceTicks;
+        const aStable = tracking.stableTicksA >= debounceTicks;
+        const bStable = tracking.stableTicksB >= debounceTicks;
+
+        const doSwitch = (newSide, reason) => {
+          const oldSide = isAActive ? "A" : "B";
+          setSide(newSide);
+          bank.activeSide = newSide;
+          bank.cabinetStartMode = newSide;
+          settingsChanged = true;
+          cabinetTracking[bank.id] = createCabinetTracking(newSide); // 새 공급 측 기준으로 추적 재시작
+          const newPrimary = newSide === "A" ? chAObj : chBObj;
+          const detailMsg = `[캐비넷 자동감지] ${bank.id} (${bank.gasName}) ${oldSide}→${newSide} 공급 전환 (${reason})`;
+          logAudit("SMART-AI", "CABINET_AUTO_SWITCH", bank.id, detailMsg);
+          notifyAlertCallback({
+            level: "INFO",
+            code: "BANK_SWITCHED",
+            bankId: bank.id,
+            channelId: newPrimary.id,
+            message: detailMsg,
+          });
+        };
+
+        if (mode === "AUTO_FIND") {
+          // 찾는 중: 고점 대비 먼저 0.2 bar 이상 하강한 쪽을 공급중으로 확정 (동시면 하강폭이 큰 쪽)
+          if (aDropping || bDropping) {
+            const winner = aDropping && bDropping ? (dropA >= dropB ? "A" : "B") : aDropping ? "A" : "B";
+            const oldSide = isAActive ? "A" : "B";
+            setSide(winner);
+            bank.activeSide = winner;
+            bank.cabinetStartMode = winner;
+            settingsChanged = true;
+            cabinetTracking[bank.id] = createCabinetTracking(winner);
+            const newPrimary = winner === "A" ? chAObj : chBObj;
+            const detailMsg = `[캐비넷 시작뱅크 확정] ${bank.id} (${bank.gasName}) 찾는 중 → ${winner} 공급중 (기준압 대비 A -${dropA} bar · B -${dropB} bar, ${debounceTicks}틱 연속 확인 · 이전 표시 ${oldSide})`;
+            logAudit("SMART-AI", "CABINET_START_FOUND", bank.id, detailMsg);
+            notifyAlertCallback({
+              level: "INFO",
+              code: "CABINET_START_FOUND",
+              bankId: bank.id,
+              channelId: newPrimary.id,
+              message: detailMsg,
+            });
+          }
+        } else if (mode === "A") {
+          // A 공급중: A 압력이 멈추고(또는 A <= 교체기준 응급 폴백) B가 0.2 bar 이상 하강 → B 공급중으로 절체
+          const emergency = pA <= cabinetSwitchBar && bDropping;
+          if (bDropping && (aStable || emergency)) {
+            doSwitch(
+              "B",
+              aStable
+                ? `A 공급측 정지(${tracking.stableTicksA}틱) + B 기준압 대비 -${dropB} bar 하강`
+                : `A ${pA} bar ≤ 교체기준 ${cabinetSwitchBar} bar + B 기준압 대비 -${dropB} bar 하강`
+            );
+          }
+        } else if (mode === "B") {
+          // B 공급중: B 압력이 멈추고(또는 B <= 교체기준 응급 폴백) A가 0.2 bar 이상 하강 → A 공급중으로 절체
+          const emergency = pB <= cabinetSwitchBar && aDropping;
+          if (aDropping && (bStable || emergency)) {
+            doSwitch(
+              "A",
+              bStable
+                ? `B 공급측 정지(${tracking.stableTicksB}틱) + A 기준압 대비 -${dropA} bar 하강`
+                : `B ${pB} bar ≤ 교체기준 ${cabinetSwitchBar} bar + A 기준압 대비 -${dropA} bar 하강`
+            );
+          }
+        }
+        // 절체 후에도 공급 측 밸브 상태(0: 공급중, 1: 대기중)를 현재 공급 측으로 일관되게 표시
+        setSide(isAActive ? "A" : "B");
       }
     } else {
       // 실제 PLC 밸브 상태(0=OPEN, 1=SHUTOFF)와 DB activeSide 불일치 시 실제 공급중인 쪽으로 자동 보정
@@ -298,9 +498,13 @@ async function evaluateBanksAndSwitch(
     // 주 실린더 잔량이 주의 기준 이하인데 예비(Standby) 실린더마저 비어 있으면 경보 발생
     // (단, 판넬 공급차단(supplySwitch=OFF) 상태이거나 미결선(음수 raw) 센서 채널은 제외)
     //  · v2.27 페일세이프: PLC연동 모드에서 '소진비트 OFF + 저압 = 미사용 정상'으로 예고 경보를 숨기지 않습니다.
+    //  · v2.28: 하단 5개 외부 캐비닛의 점검중·사용안함 실린더는 교체/예고 알람 대상에서 제외합니다.
+    const standbyOutOfService =
+      isCabinetBank && (standbyCh.operationStatus === "MAINTENANCE" || standbyCh.operationStatus === "UNUSED");
     const isPrimaryLowWarn =
       !isPanelIsolated &&
       !primaryFault &&
+      !standbyOutOfService &&
       !primaryCh.isUnwiredSensor &&
       !standbyCh.isUnwiredSensor &&
       primaryCh.pressureBar <= warnBar;
@@ -326,54 +530,10 @@ async function evaluateBanksAndSwitch(
         delete bankSwitchTimers[bank.id];
       }
     }
-    // 외부 캐비넷 5개 뱅크는 PLC 연동/단독 무관하게 압력 하강으로 절체 감지 (미연결 -1.0 bar 채널 제외)
+    // 외부 캐비넷 5개 뱅크(하단 5개)는 위(밸브 표시 단계)에서 시작 뱅크·0.2 bar 절체 판정까지 끝냈습니다.
     else if (isCabinetBank) {
       if (bankSwitchTimers[bank.id]) {
         delete bankSwitchTimers[bank.id];
-      }
-      const standbyFault = standbyCh.status === "SENSOR_FAULT";
-      const anyUnwired = Boolean(primaryCh.isUnwiredSensor || standbyCh.isUnwiredSensor);
-      if (!anyUnwired && !primaryFault && !standbyFault && primaryCh.pressureBar <= switchBar) {
-        const refBar = cabinetStandbyRefBar[bank.id];
-        if (refBar === undefined || standbyCh.pressureBar > refBar) {
-          cabinetStandbyRefBar[bank.id] = standbyCh.pressureBar;
-        } else {
-          const standbyDrop = Number((refBar - standbyCh.pressureBar).toFixed(2));
-          if (standbyDrop >= CABINET_DROP_TRIGGER_BAR) {
-            const oldSide = isAActive ? "A" : "B";
-            const newSide = isAActive ? "B" : "A";
-            isAActive = !isAActive;
-            bank.activeSide = newSide;
-            settingsChanged = true;
-
-            const valveA = isAActive ? 0 : 1;
-            const valveB = isAActive ? 1 : 0;
-            chAObj.valveState = valveA;
-            chBObj.valveState = valveB;
-            if (rawValves) {
-              rawValves[chAObj.id - 1] = valveA;
-              rawValves[chBObj.id - 1] = valveB;
-            }
-
-            const prevPrimaryBar = primaryCh.pressureBar;
-            const prevStandbyBar = standbyCh.pressureBar;
-            primaryCh = isAActive ? chAObj : chBObj;
-            standbyCh = isAActive ? chBObj : chAObj;
-            delete cabinetStandbyRefBar[bank.id];
-
-            const detailMsg = `[캐비넷 자동감지] ${bank.id} (${bank.gasName}) ${oldSide}→${newSide} 공급 전환 (주 ${prevPrimaryBar} bar ≤ 교체기준 ${switchBar} bar · 대기압력 ${refBar}→${prevStandbyBar} bar 하강)`;
-            logAudit("SMART-AI", "CABINET_AUTO_SWITCH", bank.id, detailMsg);
-            notifyAlertCallback({
-              level: "INFO",
-              code: "BANK_SWITCHED",
-              bankId: bank.id,
-              channelId: primaryCh.id,
-              message: detailMsg,
-            });
-          }
-        }
-      } else {
-        delete cabinetStandbyRefBar[bank.id];
       }
     }
     // mode === 2 (Dual 모드): A/B 양쪽 밸브 동시 Open
@@ -481,4 +641,8 @@ async function evaluateBanksAndSwitch(
 module.exports = {
   evaluateChannels,
   evaluateBanksAndSwitch,
+  resetCabinetStartTracking,
+  CABINET_DROP_TRIGGER_BAR,
+  CABINET_STABLE_DELTA_BAR,
+  CABINET_DEBOUNCE_TICKS,
 };

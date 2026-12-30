@@ -15,6 +15,7 @@ import {
   BankConfig,
   BubbleSpeedMode,
   ChannelData,
+  CylinderOperationStatus,
   DepletionAlarmMode,
   DiagnosticsData,
   HistoryLogItem,
@@ -54,6 +55,7 @@ import ChannelGridTab from "./dashboard/ChannelGridTab";
 import BankManifoldTab from "./dashboard/BankManifoldTab";
 import LeakTestTab from "./dashboard/LeakTestTab";
 import WallboardView from "./dashboard/WallboardView";
+import type { CabinetQuickUpdate } from "./dashboard/SimpleMonitorView";
 import HistoryReportTab from "./dashboard/HistoryReportTab";
 import BottomLogsSection from "./dashboard/BottomLogsSection";
 import PlcDumpTab from "./dashboard/PlcDumpTab";
@@ -1046,6 +1048,64 @@ export default function Dashboard24() {
     chB: selectedBank ? channels.find((c) => c.id === selectedBank.chB) || null : null,
   };
 
+  // 하단 5개 외부 캐비닛(6~10번 뱅크) 우클릭 빠른 상태 변경 · 시작 뱅크 선택 저장 핸들러
+  //  · 관리자 PIN 잠금 없이 즉시 화면 반영 + localStorage/DB 저장 + WebSocket 브로드캐스트
+  const handleCabinetQuickUpdate = useCallback(
+    (bankId: string, updates: CabinetQuickUpdate, detail: string) => {
+      const bank = banks.find((b) => b.id === bankId);
+      if (!bank) return;
+
+      const channelUpdates: Array<[number, CylinderOperationStatus]> = [];
+      if (updates.aStatus) channelUpdates.push([bank.chA, updates.aStatus]);
+      if (updates.bStatus) channelUpdates.push([bank.chB, updates.bStatus]);
+
+      if (channelUpdates.length > 0) {
+        // ChannelDetailModal과 동일하게 localStorage 설정 오버라이드에도 누적 저장
+        try {
+          const map = readChannelOverrides();
+          channelUpdates.forEach(([chId, status]) => {
+            map[String(chId)] = { ...(map[String(chId)] || {}), operationStatus: status };
+          });
+          window.localStorage.setItem("acsc_channel_overrides", JSON.stringify(map));
+        } catch {}
+        setChannels((prev) =>
+          prev.map((c) => {
+            const hit = channelUpdates.find(([chId]) => chId === c.id);
+            return hit ? { ...c, operationStatus: hit[1] } : c;
+          })
+        );
+        channelUpdates.forEach(([chId, status]) => {
+          sendWsCommand("UPDATE_CHANNEL_CONFIG", {
+            id: chId,
+            updates: { operationStatus: status },
+            detail,
+            actionType: "OPERATION_STATUS",
+            actor: "ADMIN",
+          });
+        });
+      }
+
+      if (updates.cabinetStartMode) {
+        const mode = updates.cabinetStartMode;
+        const bankUpdates: Partial<BankConfig> =
+          mode === "AUTO_FIND"
+            ? { cabinetStartMode: "AUTO_FIND" }
+            : { cabinetStartMode: mode, activeSide: mode };
+        setBanks((prev) =>
+          prev.map((b) => (b.id === bankId ? { ...b, ...bankUpdates } : b))
+        );
+        sendWsCommand("UPDATE_BANK_CONFIG", {
+          id: bankId,
+          updates: bankUpdates,
+          detail,
+          actor: "ADMIN",
+        });
+      }
+      showToast(`✅ ${detail}`);
+    },
+    [banks, showToast]
+  );
+
   // 가스공급스위치(M0002~M0020) 원격 ON(공급) / OFF(차단) 제어 핸들러
   const handleToggleSupplySwitch = (bankNumber: number, nextOn: boolean) => {
     if (wsConnected) {
@@ -1766,6 +1826,8 @@ export default function Dashboard24() {
             {activeTab === "WALLBOARD" && (
               <WallboardView
                 channels={displayChannels}
+                banks={banks}
+                onCabinetQuickUpdate={handleCabinetQuickUpdate}
                 unit={unit}
                 onChangeUnit={setUnit}
                 langMode={langMode}
@@ -1964,6 +2026,7 @@ export default function Dashboard24() {
       {/* 모달 4: 채널 SVG 1분 트렌드 차트 & ±0.1bar / 2차 확인 0점 설정 */}
       <ChannelDetailModal
         channel={selectedChannel}
+        bank={selectedBank}
         trendHistory={
           selectedChannel ? trendMapRef.current[selectedChannel.id] || [] : []
         }
@@ -1971,6 +2034,18 @@ export default function Dashboard24() {
         depletionAlarmMode={depletionAlarmMode}
         bankChannels={selectedBankChannels}
         onClose={() => setSelectedChannelId(null)}
+        onUpdateBank={(bankId, updates, detail) => {
+          setBanks((prev) =>
+            prev.map((b) => (b.id === bankId ? { ...b, ...updates } : b))
+          );
+          sendWsCommand("UPDATE_BANK_CONFIG", {
+            id: bankId,
+            updates,
+            detail,
+            actor: "ADMIN",
+          });
+          showToast(`✅ ${detail}`);
+        }}
         onUpdateChannel={(id, updates, detail, actionType, applyToBank) => {
           const persistChannelOverrides = (ids: number[]) => {
             // 실시간 측정값(rawBar/status 등)은 저장하지 않고 설정 필드만 누적 저장합니다.

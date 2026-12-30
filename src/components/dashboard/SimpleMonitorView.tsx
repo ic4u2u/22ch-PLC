@@ -8,29 +8,49 @@
  *  - 하단: 가로 폭에 맞춘 대형 4대 핵심 설비 지표(PLC 통신, 가동 현황, 안전 인터록, 설비 특이사항)
  */
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  BankConfig,
+  CabinetStartMode,
   ChannelData,
+  CylinderOperationStatus,
   DepletionAlarmMode,
   DiagnosticsData,
   LanguageMode,
   PressureUnit,
   formatChannelPressure,
   formatPressureByUnit,
+  getCabinetStartModeLabel,
   getCylinderDisplayState,
   getCylinderOperationStatus,
   getDisplayGasName,
   getOperationStatusLabel,
+  getOperationStatusOptionLabel,
   getPressurePercent,
   getUnitLabel,
   pickActiveSupplyChannel,
+  resolveCabinetStartMode,
 } from "./types";
 import { BankPairItem } from "./GasFilterBar";
 import ThreeBankAssemblyCanvas from "./ThreeBankAssemblyCanvas";
 
+export interface CabinetQuickUpdate {
+  aStatus?: CylinderOperationStatus;
+  bStatus?: CylinderOperationStatus;
+  cabinetStartMode?: CabinetStartMode;
+}
+
 interface SimpleMonitorViewProps {
   allPairs: BankPairItem[];
   channels: ChannelData[];
+  /** 시작 뱅크(A 공급중 / B 공급중 / 찾는 중) 표시·우클릭 메뉴용 뱅크 설정 (하단 5개 외부 캐비닛) */
+  banks?: BankConfig[];
+  /** 우클릭 빠른 상태 변경 메뉴·모달에서 선택한 값 저장 (PIN 잠금 없이 즉시 적용) */
+  onCabinetQuickUpdate?: (
+    bankId: string,
+    updates: CabinetQuickUpdate,
+    detail: string
+  ) => void;
   diagnostics: DiagnosticsData;
   unit: PressureUnit;
   langMode?: LanguageMode;
@@ -43,6 +63,11 @@ interface SimpleMonitorViewProps {
   virtualDataEnabled?: boolean;
   onToggleVirtualData?: () => void;
 }
+
+const CTX_MENU_WIDTH = 268;
+const CTX_MENU_HEIGHT = 392;
+const OPERATION_OPTIONS: CylinderOperationStatus[] = ["NORMAL", "MAINTENANCE", "UNUSED"];
+const CABINET_START_OPTIONS: CabinetStartMode[] = ["A", "B", "AUTO_FIND"];
 
 /**
  * 와이지원(YG-1) 공식 로고 (YG 심볼 + YG-1 CO., LTD. 워드마크)
@@ -185,6 +210,8 @@ function getCylinderFillStyle(
 export default function SimpleMonitorView({
   allPairs,
   channels,
+  banks = [],
+  onCabinetQuickUpdate,
   diagnostics,
   unit,
   langMode = "KO",
@@ -199,6 +226,72 @@ export default function SimpleMonitorView({
 }: SimpleMonitorViewProps) {
   const [dateTimeText, setDateTimeText] = useState("");
   const unitLabel = getUnitLabel(unit);
+
+  // 하단 5개 외부 캐비닛(6~10번 뱅크) 우클릭 빠른 상태 변경 메뉴 — 잠금 장치 없이 즉시 열림
+  const [ctxMenu, setCtxMenu] = useState<{ bankId: string; x: number; y: number } | null>(null);
+  const ctxMenuRef = useRef<HTMLDivElement | null>(null);
+  const ctxPair = ctxMenu ? allPairs.find((p) => p.bankId === ctxMenu.bankId) || null : null;
+  const ctxBank = ctxMenu ? banks.find((b) => b.id === ctxMenu.bankId) || null : null;
+
+  const openCtxMenu = useCallback((e: React.MouseEvent, bankId: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+    const vh = typeof window !== "undefined" ? window.innerHeight : 800;
+    const x = Math.max(8, Math.min(e.clientX, vw - CTX_MENU_WIDTH - 8));
+    const y = Math.max(8, Math.min(e.clientY, vh - CTX_MENU_HEIGHT - 8));
+    setCtxMenu({ bankId, x, y });
+  }, []);
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const onPointerDown = (e: MouseEvent | TouchEvent) => {
+      if (ctxMenuRef.current && e.target instanceof Node && ctxMenuRef.current.contains(e.target)) return;
+      setCtxMenu(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setCtxMenu(null);
+    };
+    const close = () => setCtxMenu(null);
+    window.addEventListener("mousedown", onPointerDown, true);
+    window.addEventListener("touchstart", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown, true);
+      window.removeEventListener("touchstart", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [ctxMenu]);
+
+  const handleCtxOperation = (side: "A" | "B", status: CylinderOperationStatus) => {
+    if (!ctxMenu || !ctxPair) return;
+    const ch = side === "A" ? ctxPair.chA : ctxPair.chB;
+    const cur = getCylinderOperationStatus(ch, depletionAlarmMode);
+    setCtxMenu(null);
+    if (cur === status) return;
+    onCabinetQuickUpdate?.(
+      ctxPair.bankId,
+      side === "A" ? { aStatus: status } : { bStatus: status },
+      `${ctxPair.bankId} ${side}실린더 운영 상태 변경 (${getOperationStatusLabel(cur)} → ${getOperationStatusLabel(status)})`
+    );
+  };
+
+  const handleCtxStartMode = (mode: CabinetStartMode) => {
+    if (!ctxMenu || !ctxPair || !ctxBank) return;
+    const cur = resolveCabinetStartMode(ctxBank);
+    setCtxMenu(null);
+    // '찾는 중'은 같은 값을 다시 골라도 기준압 추적을 초기화하고 다시 찾기 시작
+    if (cur === mode && mode !== "AUTO_FIND") return;
+    onCabinetQuickUpdate?.(
+      ctxPair.bankId,
+      { cabinetStartMode: mode },
+      `${ctxPair.bankId} 시작 뱅크 변경 (${getCabinetStartModeLabel(cur)} → ${getCabinetStartModeLabel(mode)})`
+    );
+  };
 
   // 실측 데이터가 실제로 들어오는 상태인지(실물 PLC 수신 중 또는 가상데이터 ON).
   //  · 가상데이터 OFF + PLC 미연결이면 브릿지·클라이언트에 남은 옛 압력값이 있어도 '실측대기'로 표시합니다.
@@ -247,6 +340,11 @@ export default function SimpleMonitorView({
   const renderGasCard = (pair: BankPairItem) => {
     const { chA, chB } = pair;
     const gasColor = chA.color || "#0ea5e9";
+    // 하단 5개 외부 캐비닛(6~10번 뱅크, isExternalCabinet) — 우클릭 빠른 설정·시작 뱅크 대상
+    const isExternalCabinetPair = Boolean(chA.isExternalCabinet || chB.isExternalCabinet);
+    const bankInfo = banks.find((b) => b.bankNumber === pair.bankNum);
+    const startMode = bankInfo ? resolveCabinetStartMode(bankInfo) : null;
+    const isSearchingStartBank = isExternalCabinetPair && startMode === "AUTO_FIND";
     const aUnavailable = isWaitingMeasure || Boolean(chA.pressureUnavailable);
     const bUnavailable = isWaitingMeasure || Boolean(chB.pressureUnavailable);
     const displayA = getCylinderDisplayState(chA, depletionAlarmMode, {
@@ -461,6 +559,15 @@ export default function SimpleMonitorView({
       <div
         key={pair.bankId}
         onClick={() => onSelectChannel?.(activeCh)}
+        onContextMenu={(e) => {
+          if (!isExternalCabinetPair) return;
+          openCtxMenu(e, pair.bankId);
+        }}
+        title={
+          isExternalCabinetPair
+            ? "우클릭: A/B 정상운영·점검중·사용안함 · 시작 뱅크(공급중/찾는 중) 빠른 설정"
+            : undefined
+        }
         className={`h-full min-w-0 cursor-pointer flex flex-col rounded-2xl border-2 px-[clamp(0.35rem,0.55vw,0.9rem)] pt-[clamp(0.3rem,0.45vh,0.7rem)] pb-[clamp(0.35rem,0.55vh,0.8rem)] text-center transition-all hover:brightness-110 ${
           hasDanger
             ? "border-rose-500 bg-gradient-to-b from-rose-950/70 via-slate-900 to-slate-950 ring-1 ring-rose-500/70"
@@ -492,7 +599,13 @@ export default function SimpleMonitorView({
             <span className="min-w-0 max-w-full justify-self-center text-center text-[clamp(0.92rem,1.12vw,2.05rem)] font-black leading-tight text-white tracking-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] whitespace-normal break-words xl:whitespace-nowrap">
               {gasKoreanName}
             </span>
-            <span aria-hidden="true" />
+            {isSearchingStartBank ? (
+              <span className="justify-self-end whitespace-nowrap rounded-md border border-amber-400/80 bg-amber-500/25 px-[clamp(0.22rem,0.35vw,0.55rem)] py-[clamp(0.04rem,0.08vw,0.18rem)] text-[clamp(0.5rem,0.62vw,1.05rem)] font-black text-amber-100 animate-pulse">
+                🔍 찾는 중
+              </span>
+            ) : (
+              <span aria-hidden="true" />
+            )}
           </div>
 
           <div className="grid grid-cols-[1fr_auto_1fr] items-baseline gap-1 min-w-0">
@@ -755,6 +868,114 @@ export default function SimpleMonitorView({
           </div>
         </div>
       </footer>
+
+      {/* 하단 5개 외부 캐비닛(6~10번 뱅크) 우클릭 빠른 상태 변경 메뉴 — 잠금 장치(PIN) 없이 즉시 열림 */}
+      {ctxMenu && ctxPair && (
+        <div
+          ref={ctxMenuRef}
+          role="menu"
+          onContextMenu={(e) => e.preventDefault()}
+          style={{ left: ctxMenu.x, top: ctxMenu.y, width: CTX_MENU_WIDTH }}
+          className="fixed z-[90] rounded-2xl border border-cyan-400/70 bg-slate-950/98 p-3 text-left shadow-[0_18px_50px_rgba(0,0,0,0.8)] ring-1 ring-black/60 backdrop-blur"
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-slate-700/80 pb-2">
+            <div className="min-w-0">
+              <div className="truncate text-[13px] font-black text-cyan-200">
+                🗄️ 캐비닛 {ctxPair.bankNum}호 · {ctxPair.chA.gasName}
+              </div>
+              <div className="text-[10px] font-bold text-slate-400">
+                {ctxPair.bankId} · 하단 5개 외부 캐비닛 빠른 설정
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCtxMenu(null)}
+              className="shrink-0 rounded-md bg-slate-800 px-2 py-1 text-[10px] font-bold text-slate-300 hover:bg-slate-700"
+            >
+              ✕
+            </button>
+          </div>
+
+          {(["A", "B"] as const).map((side) => {
+            const ch = side === "A" ? ctxPair.chA : ctxPair.chB;
+            const cur = getCylinderOperationStatus(ch, depletionAlarmMode);
+            return (
+              <div key={side} className="mt-2">
+                <div className="mb-1 flex items-center gap-1.5 text-[11px] font-bold text-slate-300">
+                  <span
+                    className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-black ${
+                      side === "A"
+                        ? "bg-cyan-500/25 text-cyan-200"
+                        : "bg-indigo-500/25 text-indigo-200"
+                    }`}
+                  >
+                    {side} 실린더
+                  </span>
+                  <span className="font-mono text-[10px] text-slate-400">
+                    CH-{String(ch.id).padStart(2, "0")}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {OPERATION_OPTIONS.map((status) => {
+                    const active = cur === status;
+                    const activeCls =
+                      status === "NORMAL"
+                        ? "border-emerald-300 bg-emerald-500 text-slate-950"
+                        : status === "MAINTENANCE"
+                        ? "border-purple-300 bg-purple-500 text-white"
+                        : "border-slate-300 bg-slate-500 text-white";
+                    return (
+                      <button
+                        key={status}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleCtxOperation(side, status)}
+                        className={`min-h-[34px] rounded-lg border px-1.5 text-[11px] font-extrabold transition-all ${
+                          active
+                            ? activeCls
+                            : "border-slate-700 bg-slate-800/90 text-slate-200 hover:bg-slate-700"
+                        }`}
+                      >
+                        {getOperationStatusOptionLabel(status)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+
+          <div className="mt-3 border-t border-slate-700/80 pt-2">
+            <div className="mb-1 text-[11px] font-bold text-amber-200">
+              🚀 시작 뱅크 (0.2 bar 절체 기준)
+            </div>
+            <div className="grid grid-cols-3 gap-1">
+              {CABINET_START_OPTIONS.map((mode) => {
+                const curMode = ctxBank ? resolveCabinetStartMode(ctxBank) : "A";
+                const active = curMode === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => handleCtxStartMode(mode)}
+                    className={`min-h-[34px] rounded-lg border px-1 text-[11px] font-extrabold transition-all ${
+                      active
+                        ? "border-amber-300 bg-amber-400 text-slate-950"
+                        : "border-slate-700 bg-slate-800/90 text-slate-200 hover:bg-slate-700"
+                    }`}
+                  >
+                    {mode === "AUTO_FIND" ? "🔍 찾는 중" : getCabinetStartModeLabel(mode)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="mt-2 text-[10px] leading-snug text-slate-400">
+            선택 즉시 적용 · 관리자 PIN 잠금 없이 동작합니다.
+          </div>
+        </div>
+      )}
     </div>
   );
 }
