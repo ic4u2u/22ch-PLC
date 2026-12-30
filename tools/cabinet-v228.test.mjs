@@ -508,20 +508,22 @@ try {
     });
   })();
 
-  // ── 2-8. 상부 뱅크(비캐비닛) 절체 로직은 건드리지 않음 ───────────────────────
+  // ── 2-8. 상부 뱅크(비캐비닛) PLC연동 절체 로직은 건드리지 않음 ───────────────
+  //  · v2.29부터 단독(STANDALONE) 모드에서는 상부 뱅크도 캐비닛 제어(0.2 bar 절체)를 적용하므로,
+  //    여기서는 PLC연동(PLC_LINKED) 모드에서 기존처럼 실제 밸브·교체압력 기준으로만 동작하는지 확인합니다.
   await (async () => {
     const upperBank = mkBank({ id: "BANK-03", bankNumber: 3, chA: 5, chB: 6, isExternalCabinet: false, cabinetStartMode: undefined });
     const chs = mkChannels({
-      4: { pressureBar: 100.0, valveState: 0, isExternalCabinet: false },
-      5: { pressureBar: 100.0, valveState: 1, isExternalCabinet: false },
+      4: { pressureBar: 100.0, valveState: 0, isExternalCabinet: false, depletionAlarmMode: "PLC_LINKED" },
+      5: { pressureBar: 100.0, valveState: 1, isExternalCabinet: false, depletionAlarmMode: "PLC_LINKED" },
     });
     // 고압(100 bar) 상태에서 B가 하강해도 상부 뱅크 Auto/Smart AI 절체는 기존처럼 교체압력(7 bar) 이하에서만
     let last = null;
     for (let i = 0; i < 5; i += 1) {
       chs[5].pressureBar = 100.0 - i * 0.5;
-      last = await tick(upperBank, chs);
+      last = await tick(upperBank, chs, { depletionAlarmMode: "PLC_LINKED" });
     }
-    check("상부 3번 뱅크는 중간 압력에서 자동 절체되지 않음(기존 동작 유지)", () => {
+    check("상부 3번 뱅크는 PLC연동에서 중간 압력 자동 절체 없음(기존 동작 유지)", () => {
       assert.strictEqual(last.bank.activeSide, "A");
     });
   })();

@@ -26,7 +26,7 @@ const bankSwitchTimers = {};
 // (bankConfigs는 매 폴링마다 DB에서 새로 파싱되므로 bank 객체가 아닌 별도 맵에 보관)
 const bankWarnedStandbyEmpty = {};
 
-// 외부 캐비넷 5개 뱅크(하단 5개, isExternalCabinet: 6~10번 뱅크 · A/B 밸브 비트 없음) 전용
+// 캐비닛 제어 대상(단독 모드 11개 뱅크 전체 · PLC연동 하단 5개 외부 캐비닛 6~10번 뱅크) 전용
 // 시작 뱅크(A 공급중 / B 공급중 / 찾는 중) + 0.2 bar 절체 상태 추적
 //  · bank_configs는 매 폴링마다 DB에서 새로 읽으므로 추적 상태는 bank.id 키의 별도 맵에 보관합니다(DB 저장 안 함).
 const cabinetTracking = {};
@@ -42,7 +42,7 @@ function resolveCabinetStartMode(bank) {
   return bank && bank.activeSide === "B" ? "B" : "A";
 }
 
-/** 하단 5개 외부 캐비닛 추적 상태 초기화 (운영자가 시작 뱅크를 다시 선택했을 때 호출) */
+/** 캐비닛 제어 대상 추적 상태 초기화 (운영자가 시작 뱅크를 다시 선택했을 때 호출) */
 function resetCabinetStartTracking(bankId) {
   if (bankId === undefined) {
     Object.keys(cabinetTracking).forEach((k) => delete cabinetTracking[k]);
@@ -277,14 +277,25 @@ async function evaluateBanksAndSwitch(
       continue;
     }
 
-    const isCabinetBank = Boolean(
+    // v2.29: 적용 범위 단일 규칙 — 단독(STANDALONE) 모드에서는 11개 뱅크 전체,
+    //        PLC연동(PLC_LINKED) 모드에서는 하단 5개 외부 캐비닛(6~10번 뱅크, isExternalCabinet)만
+    //        시작 뱅크(cabinetStartMode) + 0.2 bar 절체 + 운영상태 제외 규칙을 적용합니다.
+    //        PLC연동의 상부 6개 뱅크(1~5·11번)는 기존처럼 실제 PLC 밸브·공급스위치 신호를 따릅니다.
+    const isExternalCabinetBank = Boolean(
       bank.isExternalCabinet || chAObj.isExternalCabinet || chBObj.isExternalCabinet
     );
+    const depletionAlarmMode =
+      options.depletionAlarmMode === "PLC_LINKED" || options.depletionAlarmMode === "STANDALONE"
+        ? options.depletionAlarmMode
+        : chAObj.depletionAlarmMode === "PLC_LINKED" || chBObj.depletionAlarmMode === "PLC_LINKED"
+        ? "PLC_LINKED"
+        : "STANDALONE";
+    const isCabinetBank = depletionAlarmMode === "STANDALONE" || isExternalCabinetBank;
 
     let isAActive = bank.activeSide !== "B";
     if (isCabinetBank) {
-      // 외부 캐비넷 5개 뱅크(하단 5개): PLC에 A/B 밸브·공급스위치 정보가 없으므로
-      // 항상 한쪽만 공급중(0), 반대쪽은 대기중(1)으로 일관되게 표시합니다.
+      // 캐비닛 제어 대상(단독 모드 11개 뱅크 전체 · PLC연동 하단 5개 외부 캐비닛):
+      //  · 항상 한쪽만 공급중(0), 반대쪽은 대기중(1)으로 일관되게 표시합니다.
       //  · 시작 뱅크(A 공급중 / B 공급중 / 찾는 중)와 0.2 bar 절체 판정도 여기서 함께 수행합니다.(v2.28)
       if (bankSwitchTimers[bank.id]) {
         delete bankSwitchTimers[bank.id];
@@ -498,7 +509,8 @@ async function evaluateBanksAndSwitch(
     // 주 실린더 잔량이 주의 기준 이하인데 예비(Standby) 실린더마저 비어 있으면 경보 발생
     // (단, 판넬 공급차단(supplySwitch=OFF) 상태이거나 미결선(음수 raw) 센서 채널은 제외)
     //  · v2.27 페일세이프: PLC연동 모드에서 '소진비트 OFF + 저압 = 미사용 정상'으로 예고 경보를 숨기지 않습니다.
-    //  · v2.28: 하단 5개 외부 캐비닛의 점검중·사용안함 실린더는 교체/예고 알람 대상에서 제외합니다.
+    //  · v2.28: 외부 캐비닛의 점검중·사용안함 실린더는 교체/예고 알람 대상에서 제외합니다.
+    //  · v2.29: 단독 모드에서는 11개 뱅크 전체에 동일 규칙을 적용합니다.
     const standbyOutOfService =
       isCabinetBank && (standbyCh.operationStatus === "MAINTENANCE" || standbyCh.operationStatus === "UNUSED");
     const isPrimaryLowWarn =
@@ -530,7 +542,7 @@ async function evaluateBanksAndSwitch(
         delete bankSwitchTimers[bank.id];
       }
     }
-    // 외부 캐비넷 5개 뱅크(하단 5개)는 위(밸브 표시 단계)에서 시작 뱅크·0.2 bar 절체 판정까지 끝냈습니다.
+    // 캐비닛 제어 대상(단독 모드 11개 뱅크 전체 · PLC연동 하단 5개 외부 캐비닛)은 위(밸브 표시 단계)에서 시작 뱅크·0.2 bar 절체 판정까지 끝냈습니다.
     else if (isCabinetBank) {
       if (bankSwitchTimers[bank.id]) {
         delete bankSwitchTimers[bank.id];

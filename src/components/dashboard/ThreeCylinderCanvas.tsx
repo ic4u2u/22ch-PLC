@@ -15,8 +15,10 @@ import {
   ChannelData,
   CylinderDisplayTone,
   DepletionAlarmMode,
+  PressureUnit,
   getCylinderDisplayState,
   getPressurePercent,
+  getStandbyPressureBadgeText,
 } from "./types";
 import { GuardDirective, WebGLViewGuard, isCanvasBlank } from "./webglGuard";
 import { createSafeWebGLRenderer, createWatchdogLogger } from "./webglWatchdogHelper";
@@ -893,6 +895,8 @@ interface ThreeCylinderCanvasProps {
   ch: ChannelData;
   gasColor: string;
   depletionAlarmMode?: DepletionAlarmMode;
+  /** 압력 단위 토글 (대기중 실린더 % 캡슐 아래 현재 압력 표시용, v2.29) */
+  unit?: PressureUnit;
   containerClassName?: string;
   badgeClassName?: string;
 }
@@ -901,6 +905,7 @@ export default function ThreeCylinderCanvas({
   ch,
   gasColor,
   depletionAlarmMode = "STANDALONE",
+  unit = 1,
   containerClassName = "h-[clamp(76px,15.5vh,270px)] w-auto",
   badgeClassName = "px-1.5 py-0.5 text-[clamp(0.68rem,0.8vw,1.35rem)]",
 }: ThreeCylinderCanvasProps) {
@@ -909,6 +914,8 @@ export default function ThreeCylinderCanvas({
   const display = getCylinderDisplayState(ch, depletionAlarmMode);
   const pct =
     ch.pressureUnavailable || ch.isUnwiredSensor ? 0 : getPressurePercent(ch.pressureBar, ch.maxBar);
+  // v2.29: 대기중 실린더는 % 캡슐 아래에 현재 압력을 한 줄 더 표시 (공급중·점검·미사용·고장·미연결은 null)
+  const standbyPressureText = getStandbyPressureBadgeText(ch, depletionAlarmMode, unit);
 
   const latestPayloadRef = useRef<Omit<CylinderInstance, "id" | "canvas">>({
     pct,
@@ -998,11 +1005,16 @@ export default function ThreeCylinderCanvas({
         height={RENDER_H}
         className="h-full w-full drop-shadow-[0_8px_14px_rgba(0,0,0,0.75)]"
       />
-      {/* 고시인성 2D 잔량 % 캡슐 뱃지 (4K에서도 100% 선명) */}
+      {/* 고시인성 2D 잔량 % 캡슐 뱃지 (4K에서도 100% 선명) — v2.29: 대기중 실린더는 % 아래 현재 압력 한 줄 추가 */}
       <span
-        className={`pointer-events-none absolute top-[54%] left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-md border border-white/30 bg-slate-950/80 font-mono font-black text-white shadow ${badgeClassName}`}
+        className={`pointer-events-none absolute top-[54%] left-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center justify-center whitespace-nowrap rounded-md border border-white/30 bg-slate-950/80 font-mono font-black text-white shadow ${badgeClassName}`}
       >
-        {pct}%
+        <span className="leading-none">{pct}%</span>
+        {standbyPressureText && (
+          <span className="mt-[2px] text-[0.66em] font-bold leading-none tracking-tight text-cyan-200">
+            {standbyPressureText}
+          </span>
+        )}
       </span>
     </div>
   );

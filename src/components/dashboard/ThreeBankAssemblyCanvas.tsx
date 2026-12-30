@@ -18,9 +18,11 @@ import {
   CylinderDisplayTone,
   CylinderOperationStatus,
   DepletionAlarmMode,
+  PressureUnit,
   getCylinderDisplayState,
   getCylinderOperationStatus,
   getPressurePercent,
+  getStandbyPressureBadgeText,
 } from "./types";
 import { GuardDirective, WebGLViewGuard, isCanvasBlank } from "./webglGuard";
 import { createSafeWebGLRenderer, createWatchdogLogger } from "./webglWatchdogHelper";
@@ -51,6 +53,9 @@ interface BankAssemblyInstance {
   bTone: CylinderDisplayTone;
   // 단독(소진경보 단독) 모드: 밸브·PLC 소진비트를 쓰지 않고 압력만으로 색·게이지를 결정
   standalone: boolean;
+  // v2.29: 대기중 실린더 % 캡슐 배지 아래에 표시할 현재 압력 문구 (예: "50.0 Bar") — 공급중·고장·미연결 등은 null
+  aStandbyPressureText: string | null;
+  bStandbyPressureText: string | null;
 }
 
 interface CylinderRig {
@@ -1038,13 +1043,15 @@ function drawOverlayHud(
     cx: number,
     badgeY: number,
     text: string,
+    subText: string | null,
     isOpen: boolean,
     isAlert: boolean,
     opStatus: CylinderOperationStatus
   ) => {
     // '실측대기'처럼 3글자 이상인 문구도 잘리지 않게 캡슐 폭을 늘립니다.
-    const capW = text.length >= 3 ? 78 : text.length === 2 ? 62 : 58;
-    const capH = 26;
+    // v2.29: 대기중 실린더는 % 아래에 현재 압력 한 줄을 함께 넣도록 캡슐을 세로로 키웁니다.
+    const capW = subText ? 80 : text.length >= 3 ? 78 : text.length === 2 ? 62 : 58;
+    const capH = subText ? 40 : 26;
     const capX = cx - capW / 2;
     const capY = badgeY - capH / 2;
 
@@ -1066,13 +1073,9 @@ function drawOverlayHud(
               : "rgba(148, 163, 184, 0.5)";
     ctx.stroke();
 
-    const isText = text.length > 1;
-    ctx.font = isText
-      ? `900 ${text.length >= 3 ? 14 : 16}px ui-sans-serif, system-ui, 'Malgun Gothic', sans-serif`
-      : "900 18px ui-monospace, SFMono-Regular, Menlo, monospace";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillStyle =
+    const mainFill =
       opStatus === "UNUSED"
         ? "#cbd5e1"
         : opStatus === "MAINTENANCE"
@@ -1080,6 +1083,24 @@ function drawOverlayHud(
           : isAlert
             ? "#fda4af"
             : "#ffffff";
+
+    if (subText) {
+      // 위줄: 잔량 % · 아래줄: 대기중 실린더 현재 압력
+      ctx.font = "900 17px ui-sans-serif, system-ui, 'Malgun Gothic', sans-serif";
+      ctx.fillStyle = mainFill;
+      ctx.fillText(text, cx, capY + 14);
+      ctx.font = "700 11px ui-sans-serif, system-ui, 'Malgun Gothic', sans-serif";
+      ctx.fillStyle = opStatus === "NORMAL" ? "#a5f3fc" : "#e2e8f0";
+      ctx.fillText(subText, cx, capY + 30);
+      ctx.restore();
+      return;
+    }
+
+    const isText = text.length > 1;
+    ctx.font = isText
+      ? `900 ${text.length >= 3 ? 14 : 16}px ui-sans-serif, system-ui, 'Malgun Gothic', sans-serif`
+      : "900 18px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.fillStyle = mainFill;
     ctx.fillText(text, cx, capY + capH / 2 + 1);
     ctx.restore();
   };
@@ -1098,6 +1119,7 @@ function drawOverlayHud(
     pxX(-CYL_X),
     badgeY,
     opText(inst.opA, inst.pctA, inst.aUnavailable),
+    inst.aStandbyPressureText,
     inst.isAOpen,
     inst.isADanger || inst.isAFault || inst.isAEmpty,
     inst.opA
@@ -1106,6 +1128,7 @@ function drawOverlayHud(
     pxX(CYL_X),
     badgeY,
     opText(inst.opB, inst.pctB, inst.bUnavailable),
+    inst.bStandbyPressureText,
     inst.isBOpen,
     inst.isBDanger || inst.isBFault || inst.isBEmpty,
     inst.opB
@@ -1903,6 +1926,8 @@ interface ThreeBankAssemblyCanvasProps {
   chB: ChannelData;
   gasColor: string;
   depletionAlarmMode?: DepletionAlarmMode;
+  /** 압력 단위 토글 (대기중 실린더 % 캡슐 아래 현재 압력 표시용, v2.29) */
+  unit?: PressureUnit;
   containerClassName?: string;
   /** 실측 압력 미수신(가상데이터 OFF + PLC 미연결) → 수치·유체 흐름 없이 실측대기로 표시 */
   dataUnavailable?: boolean;
@@ -1913,6 +1938,7 @@ export default function ThreeBankAssemblyCanvas({
   chB,
   gasColor,
   depletionAlarmMode = "STANDALONE",
+  unit = 1,
   containerClassName = "h-full w-full",
   dataUnavailable = false,
 }: ThreeBankAssemblyCanvasProps) {
@@ -1944,6 +1970,14 @@ export default function ThreeBankAssemblyCanvas({
   const isAOpen = displayA.isOpen;
   const isBOpen = displayB.isOpen;
 
+  // v2.29: 대기중 실린더는 % 캡슐 아래에 현재 압력을 표시 (공급중·점검·미사용·고장·미연결·실측대기는 null)
+  const aStandbyPressureText = getStandbyPressureBadgeText(chA, depletionAlarmMode, unit, {
+    unavailable: aUnavailable,
+  });
+  const bStandbyPressureText = getStandbyPressureBadgeText(chB, depletionAlarmMode, unit, {
+    unavailable: bUnavailable,
+  });
+
   // 교체필요(소진) 표시 — 단독은 밸브와 무관하게 압력 임계 이하이면 표시
   const isAEmpty = aTone === "REPLACE";
   const isBEmpty = bTone === "REPLACE";
@@ -1969,6 +2003,8 @@ export default function ThreeBankAssemblyCanvas({
     aTone,
     bTone,
     standalone,
+    aStandbyPressureText,
+    bStandbyPressureText,
   });
   latestPayloadRef.current = {
     gasColor,
@@ -1991,6 +2027,8 @@ export default function ThreeBankAssemblyCanvas({
     aTone,
     bTone,
     standalone,
+    aStandbyPressureText,
+    bStandbyPressureText,
   };
 
   // 1) 마운트/언마운트 전용 — 실제 메뉴 이탈/복귀 시에만 등록·해제하여 데이터 갱신 중 폴백 백오프 오동작 방지
@@ -2047,6 +2085,8 @@ export default function ThreeBankAssemblyCanvas({
     aTone,
     bTone,
     standalone,
+    aStandbyPressureText,
+    bStandbyPressureText,
   ]);
 
   return (

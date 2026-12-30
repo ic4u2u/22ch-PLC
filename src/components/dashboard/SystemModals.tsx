@@ -228,10 +228,25 @@ export function ChannelDetailModal({
 
   if (!channel) return null;
 
-  // 하단 5개 외부 캐비닛(6~10번 뱅크) — PLC 연동에서도 운영상태·시작 뱅크가 적용됩니다.
+  // v2.29: 단독 모드에서는 11개 뱅크 전체, PLC연동에서는 하단 5개 외부 캐비닛(6~10번 뱅크)만 운영상태·시작 뱅크 적용
   const isExternalCabinet = Boolean(channel.isExternalCabinet);
-  const cabinetStartMode = bank && isExternalCabinet ? resolveCabinetStartMode(bank) : null;
-  const showOperationStatus = depletionAlarmMode === "STANDALONE" || isExternalCabinet;
+  const isStandalone = depletionAlarmMode === "STANDALONE";
+  const appliesCabinetControl = isStandalone || isExternalCabinet;
+  const cabinetStartMode = bank && appliesCabinetControl ? resolveCabinetStartMode(bank) : null;
+  const showOperationStatus = appliesCabinetControl;
+  // 운영상태 섹션 문구
+  const operationScopeTitle = isExternalCabinet
+    ? "단독 모드 · 하단 5개 외부 캐비닛 공통"
+    : "단독 모드 · 전체 11개 뱅크";
+  const operationScopeBadge = isExternalCabinet
+    ? "단독 모드 및 하단 5개 캐비닛 적용"
+    : "단독 모드 [전체 11개 뱅크] 적용";
+  // 시작 뱅크 섹션 문구
+  const startBankScopeTitle = isStandalone
+    ? isExternalCabinet
+      ? "단독 모드 · 하단 5개 외부 캐비닛"
+      : "단독 모드 · 전체 11개 뱅크"
+    : "하단 5개 외부 캐비닛";
 
   // 순수 SVG 최근 1분 트렌드 + Hugging Face Chronos-Bolt/Granite-TTM 스타일 P10~P90 예측 신뢰구간(Quantile Band)
   const phys = getGasPhysicsMeta(channel.gasCode, channel.pressureBar, channel.maxBar);
@@ -309,16 +324,10 @@ export function ChannelDetailModal({
           <div className="mt-3 rounded-2xl border border-slate-700 bg-slate-950/90 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-bold text-emerald-300">
-                🔧 실린더 운영 상태 (
-                {isExternalCabinet
-                  ? "단독 모드 · 하단 5개 외부 캐비닛 공통"
-                  : "소진경보 단독 모드"}{" "}
-                · A실린더 / B실린더)
+                🔧 실린더 운영 상태 ({operationScopeTitle} · A실린더 / B실린더)
               </div>
               <span className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
-                {isExternalCabinet
-                  ? "단독 모드 및 하단 5개 캐비닛 적용"
-                  : "소진경보 [단독] 선택 시 적용"}
+                {operationScopeBadge}
               </span>
             </div>
             <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
@@ -391,12 +400,12 @@ export function ChannelDetailModal({
           </div>
         )}
 
-        {/* 하단 5개 외부 캐비닛(6~10번 뱅크) 시작 뱅크 선택: A 공급중 / B 공급중 / 찾는 중 */}
-        {isExternalCabinet && bank && cabinetStartMode && (
+        {/* 시작 뱅크 선택: 단독 모드 11개 뱅크 전체 · PLC연동 하단 5개 외부 캐비닛 — A 공급중 / B 공급중 / 찾는 중 */}
+        {appliesCabinetControl && bank && cabinetStartMode && (
           <div className="mt-3 rounded-2xl border border-amber-500/50 bg-amber-950/20 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-bold text-amber-200">
-                🚀 시작 뱅크 (하단 5개 외부 캐비닛 · A 공급중 / B 공급중 / 찾는 중)
+                🚀 시작 뱅크 ({startBankScopeTitle} · A 공급중 / B 공급중 / 찾는 중)
               </div>
               <span className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200">
                 현재: {getCabinetStartModeLabel(cabinetStartMode)}

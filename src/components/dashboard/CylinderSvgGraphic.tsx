@@ -457,12 +457,16 @@ export default function CylinderPairCard({
             <ThreeCylinderCanvas
               ch={chA}
               gasColor={chA.color || "#0ea5e9"}
+              depletionAlarmMode={standalone ? "STANDALONE" : "PLC_LINKED"}
+              unit={unit}
               containerClassName="w-[42px] sm:w-[46px] max-w-[46%]"
               badgeClassName="px-1 py-0.5 text-[9.5px]"
             />
             <ThreeCylinderCanvas
               ch={chB}
               gasColor={chA.color || "#0ea5e9"}
+              depletionAlarmMode={standalone ? "STANDALONE" : "PLC_LINKED"}
+              unit={unit}
               containerClassName="w-[42px] sm:w-[46px] max-w-[46%]"
               badgeClassName="px-1 py-0.5 text-[9.5px]"
             />

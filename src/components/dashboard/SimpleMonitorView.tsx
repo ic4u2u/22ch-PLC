@@ -43,7 +43,7 @@ export interface CabinetQuickUpdate {
 interface SimpleMonitorViewProps {
   allPairs: BankPairItem[];
   channels: ChannelData[];
-  /** 시작 뱅크(A 공급중 / B 공급중 / 찾는 중) 표시·우클릭 메뉴용 뱅크 설정 (하단 5개 외부 캐비닛) */
+  /** 시작 뱅크(A 공급중 / B 공급중 / 찾는 중) 표시·우클릭 메뉴용 뱅크 설정 (단독 모드 전체 11개 뱅크 · PLC연동 하단 5개 외부 캐비닛) */
   banks?: BankConfig[];
   /** 우클릭 빠른 상태 변경 메뉴·모달에서 선택한 값 저장 (PIN 잠금 없이 즉시 적용) */
   onCabinetQuickUpdate?: (
@@ -227,7 +227,8 @@ export default function SimpleMonitorView({
   const [dateTimeText, setDateTimeText] = useState("");
   const unitLabel = getUnitLabel(unit);
 
-  // 하단 5개 외부 캐비닛(6~10번 뱅크) 우클릭 빠른 상태 변경 메뉴 — 잠금 장치 없이 즉시 열림
+  // 우클릭 빠른 상태 변경 메뉴 — 단독 모드에서는 11개 뱅크 전체, PLC연동에서는 하단 5개 외부 캐비닛(6~10번)에서 열림
+  //  · 잠금 장치(PIN) 없이 즉시 열림
   const [ctxMenu, setCtxMenu] = useState<{ bankId: string; x: number; y: number } | null>(null);
   const ctxMenuRef = useRef<HTMLDivElement | null>(null);
   const ctxPair = ctxMenu ? allPairs.find((p) => p.bankId === ctxMenu.bankId) || null : null;
@@ -342,9 +343,11 @@ export default function SimpleMonitorView({
     const gasColor = chA.color || "#0ea5e9";
     // 하단 5개 외부 캐비닛(6~10번 뱅크, isExternalCabinet) — 우클릭 빠른 설정·시작 뱅크 대상
     const isExternalCabinetPair = Boolean(chA.isExternalCabinet || chB.isExternalCabinet);
+    // v2.29: 단독 모드에서는 11개 뱅크 전체, PLC연동 모드에서는 하단 5개 외부 캐비닛만 적용
+    const appliesCabinetControl = depletionAlarmMode === "STANDALONE" || isExternalCabinetPair;
     const bankInfo = banks.find((b) => b.bankNumber === pair.bankNum);
     const startMode = bankInfo ? resolveCabinetStartMode(bankInfo) : null;
-    const isSearchingStartBank = isExternalCabinetPair && startMode === "AUTO_FIND";
+    const isSearchingStartBank = appliesCabinetControl && startMode === "AUTO_FIND";
     const aUnavailable = isWaitingMeasure || Boolean(chA.pressureUnavailable);
     const bUnavailable = isWaitingMeasure || Boolean(chB.pressureUnavailable);
     const displayA = getCylinderDisplayState(chA, depletionAlarmMode, {
@@ -560,12 +563,12 @@ export default function SimpleMonitorView({
         key={pair.bankId}
         onClick={() => onSelectChannel?.(activeCh)}
         onContextMenu={(e) => {
-          if (!isExternalCabinetPair) return;
+          if (!appliesCabinetControl) return;
           openCtxMenu(e, pair.bankId);
         }}
         title={
-          isExternalCabinetPair
-            ? "우클릭: A/B 정상운영·점검중·사용안함 · 시작 뱅크(공급중/찾는 중) 빠른 설정"
+          appliesCabinetControl
+            ? `우클릭: A/B 정상운영·점검중·사용안함 · 시작 뱅크(공급중/찾는 중) 빠른 설정${depletionAlarmMode === "STANDALONE" ? " (단독 모드 전체 11개 뱅크)" : " (하단 5개 외부 캐비닛)"}`
             : undefined
         }
         className={`h-full min-w-0 cursor-pointer flex flex-col rounded-2xl border-2 px-[clamp(0.35rem,0.55vw,0.9rem)] pt-[clamp(0.3rem,0.45vh,0.7rem)] pb-[clamp(0.35rem,0.55vh,0.8rem)] text-center transition-all hover:brightness-110 ${
@@ -647,6 +650,7 @@ export default function SimpleMonitorView({
             chB={chB}
             gasColor={gasColor}
             depletionAlarmMode={depletionAlarmMode}
+            unit={unit}
             dataUnavailable={isWaitingMeasure}
             containerClassName="h-full w-full"
           />
@@ -869,7 +873,7 @@ export default function SimpleMonitorView({
         </div>
       </footer>
 
-      {/* 하단 5개 외부 캐비닛(6~10번 뱅크) 우클릭 빠른 상태 변경 메뉴 — 잠금 장치(PIN) 없이 즉시 열림 */}
+      {/* 우클릭 빠른 상태 변경 메뉴 — 잠금 장치(PIN) 없이 즉시 열림 (단독 모드 11개 뱅크 전체 · PLC연동 하단 5개 외부 캐비닛) */}
       {ctxMenu && ctxPair && (
         <div
           ref={ctxMenuRef}
@@ -881,10 +885,13 @@ export default function SimpleMonitorView({
           <div className="flex items-center justify-between gap-2 border-b border-slate-700/80 pb-2">
             <div className="min-w-0">
               <div className="truncate text-[13px] font-black text-cyan-200">
-                🗄️ 캐비닛 {ctxPair.bankNum}호 · {ctxPair.chA.gasName}
+                🗄️ {ctxPair.bankNum}번 뱅크 · {ctxPair.chA.gasName}
               </div>
               <div className="text-[10px] font-bold text-slate-400">
-                {ctxPair.bankId} · 하단 5개 외부 캐비닛 빠른 설정
+                {ctxPair.bankId} ·{" "}
+                {depletionAlarmMode === "STANDALONE"
+                  ? "단독 모드 전체 11개 뱅크 빠른 설정"
+                  : "하단 5개 외부 캐비닛 빠른 설정"}
               </div>
             </div>
             <button

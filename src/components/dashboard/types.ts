@@ -10,7 +10,7 @@ export type LanguageMode = "KO" | "EN";
 export type BubbleSpeedMode = "NORMAL" | "SLOW";
 export type DepletionAlarmMode = "STANDALONE" | "PLC_LINKED"; // 단독(7/5bar 이하) | PLC연동(PLC 소진비트 OR 실측 7/5bar 이하 — 페일세이프)
 export type CylinderOperationStatus = "NORMAL" | "MAINTENANCE" | "UNUSED"; // 정상운영 | 점검중 | 사용안함
-export type CabinetStartMode = "A" | "B" | "AUTO_FIND"; // 하단 5개 외부 캐비닛 시작 뱅크: A 공급중 | B 공급중 | 찾는 중
+export type CabinetStartMode = "A" | "B" | "AUTO_FIND"; // 시작 뱅크: A 공급중 | B 공급중 | 찾는 중 (단독 모드 전체 11개 뱅크 · PLC연동 하단 5개 외부 캐비닛)
 
 /**
  * 하단 5개 외부 캐비닛(6~10번 뱅크) 시작 뱅크 선택 버튼 표기
@@ -54,10 +54,10 @@ export function getOperationStatusOptionLabel(status: CylinderOperationStatus): 
 
 // 상용 버전 정식 출시 전까지 화면 상단에 표시할 최신 버전 및 업데이트 일시 스탬프
 // SSR과 클라이언트 번들 간 텍스트 불일치(React #418)를 막기 위해 고정 상수로 관리합니다.
-const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-31 08:00";
+const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-31 08:50";
 
 export const APP_UPDATE_STAMP =
-  `v2.28 · 업데이트: ${BUILD_DATE_STAMP} (하단 5개 캐비닛 PLC연동 단독동작·우클릭 빠른설정·시작뱅크 0.2bar 절체)`;
+  `v2.29 · 업데이트: ${BUILD_DATE_STAMP} (단독 모드 11뱅크 전체 시작뱅크·우클릭 적용·대기 실린더 현재 압력 표시)`;
 
 export type FacilityZone = "CABINET" | "AUTO_CHANGE";
 
@@ -366,7 +366,7 @@ export interface BankConfig {
   isExternalCabinet?: boolean;
   supplySwitchOn?: boolean;
   plcSupplySwitchAddr?: string | null;
-  /** 하단 5개 외부 캐비닛(6~10번 뱅크) 시작 뱅크 선택: A 공급중 | B 공급중 | 찾는 중 */
+  /** 시작 뱅크 선택: A 공급중 | B 공급중 | 찾는 중 (단독 모드 전체 11개 뱅크 · PLC연동 하단 5개 외부 캐비닛) */
   cabinetStartMode?: CabinetStartMode;
 }
 
@@ -619,6 +619,40 @@ export function formatChannelPressure(
 ): string {
   if (ch.pressureUnavailable) return "--.-";
   return formatPressureByUnit(ch.pressureBar, unit, maxBar ?? ch.maxBar);
+}
+
+/**
+ * 대기중(예비) 실린더의 % 캡슐 배지 아래에 표시할 현재 압력 문구 (v2.29)
+ *  · 대기중(label "대기중") 실린더만 해당 — 공급중·점검중·사용안함·센서고장·실측대기·미연결·교체필요는 null
+ *  · 단위 토글(PSI/Bar/MPa/%)을 그대로 따르되, % 단위일 때는 %가 두 번 겹치지 않도록 bar로 표시합니다.
+ */
+export function getStandbyPressureBadgeText(
+  ch: Pick<
+    ChannelData,
+    | "valveState"
+    | "status"
+    | "pressureBar"
+    | "maxBar"
+    | "dangerBar"
+    | "warnBar"
+    | "plcEmptyAlarm"
+    | "operationStatus"
+    | "isExternalCabinet"
+    | "pressureUnavailable"
+    | "isUnwiredSensor"
+  >,
+  mode: DepletionAlarmMode = "STANDALONE",
+  unit: PressureUnit = 1,
+  options: { unavailable?: boolean } = {}
+): string | null {
+  const unavailable = Boolean(options.unavailable || ch.pressureUnavailable);
+  if (unavailable) return null;
+  if (ch.isUnwiredSensor || ch.status === "SENSOR_FAULT") return null;
+  const display = getCylinderDisplayState(ch, mode, { unavailable });
+  if (display.label !== "대기중" || display.isOpen) return null;
+  const bar = Number(ch.pressureBar || 0);
+  if (unit === 3) return `${bar.toFixed(1)} Bar`;
+  return `${formatPressureByUnit(bar, unit, ch.maxBar)} ${getUnitLabel(unit)}`;
 }
 
 export function getUnitLabel(unit: PressureUnit): string {

@@ -459,12 +459,16 @@ export function OneScreenCylinderCard({
             <ThreeCylinderCanvas
               ch={chA}
               gasColor={chA.color || "#0ea5e9"}
+              depletionAlarmMode={mode}
+              unit={unit}
               containerClassName="w-[34px] sm:w-[38px]"
               badgeClassName="px-1 py-0 text-[8.5px]"
             />
             <ThreeCylinderCanvas
               ch={chB}
               gasColor={chA.color || "#0ea5e9"}
+              depletionAlarmMode={mode}
+              unit={unit}
               containerClassName="w-[34px] sm:w-[38px]"
               badgeClassName="px-1 py-0 text-[8.5px]"
             />
