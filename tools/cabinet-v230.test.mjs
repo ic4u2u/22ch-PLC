@@ -552,20 +552,20 @@ try {
   // ═══════════════════════════════════════════════════════════════════════
   console.log("7) 대기 실린더 배지 순서 — 위줄 현재 압력 · 아래줄 {pct}% + 과충전/센서한계 빨간 태그");
   // ═══════════════════════════════════════════════════════════════════════
-  check("대기중(50.0 bar, Bar 단위): 위줄 '50.0 Bar' · 아래줄 '33%' · 경고 없음", () => {
+  check("대기중(50.0 bar, Bar 단위): 위줄 '50.0'(v2.31 Bar 문구 제거) · 아래줄 '33%' · 경고 없음", () => {
     const ch = mkCh({ valveState: 1, status: "SHUTOFF", pressureBar: 50.0 });
-    assert.strictEqual(getStandbyPressureBadgeText(ch, "STANDALONE", 1), "50.0 Bar");
+    assert.strictEqual(getStandbyPressureBadgeText(ch, "STANDALONE", 1), "50.0");
     const layout = getCylinderBadgeLayout(ch, "STANDALONE", 1, "33%");
-    assert.strictEqual(layout.topText, "50.0 Bar");
+    assert.strictEqual(layout.topText, "50.0");
     assert.strictEqual(layout.bottomText, "33%");
     assert.strictEqual(layout.pct, 33);
     assert.strictEqual(layout.alertLabel, null);
     assert.strictEqual(layout.overcharge, false);
   });
-  check("대기중 % 단위: 위줄은 bar('50.0 Bar') · 아래줄 '33%' (% 중복 없음)", () => {
+  check("대기중 % 단위: 위줄은 bar 숫자만('50.0') · 아래줄 '33%' (%·Bar 중복 없음)", () => {
     const ch = mkCh({ valveState: 1, status: "SHUTOFF", pressureBar: 50.0 });
     const layout = getCylinderBadgeLayout(ch, "STANDALONE", 3, "33%");
-    assert.strictEqual(layout.topText, "50.0 Bar");
+    assert.strictEqual(layout.topText, "50.0");
     assert.strictEqual(layout.bottomText, "33%");
   });
   check("대기중 단위 토글(MPa/PSI): 위줄 '5.00 MPa'/'725 PSI' · 아래줄 '33%'", () => {
@@ -594,18 +594,18 @@ try {
     assert.strictEqual(layout.alertLabel, "과충전");
     assert.strictEqual(layout.alertKind, "OVERCHARGE");
   });
-  check("대기중 과충전(158.0 bar): 위줄 '158.0 Bar' · 아래줄 '105%' + 빨간 태그 '과충전'", () => {
+  check("대기중 과충전(158.0 bar): 위줄 '158.0' · 아래줄 '105%' + 빨간 태그 '과충전'", () => {
     const ch = mkCh({ valveState: 1, status: "SHUTOFF", pressureBar: 158.0 });
     const layout = getCylinderBadgeLayout(ch, "STANDALONE", 1, "105%");
-    assert.strictEqual(layout.topText, "158.0 Bar");
+    assert.strictEqual(layout.topText, "158.0");
     assert.strictEqual(layout.bottomText, "105%");
     assert.strictEqual(layout.pct, 105);
     assert.strictEqual(layout.alertLabel, "과충전");
   });
-  check("대기중 센서한계(160.0 bar): 위줄 '160.0 Bar' · 아래줄 '107%' + 빨간 태그 '센서한계'", () => {
+  check("대기중 센서한계(160.0 bar): 위줄 '160.0' · 아래줄 '107%' + 빨간 태그 '센서한계'", () => {
     const ch = mkCh({ valveState: 1, status: "SHUTOFF", pressureBar: 160.0 });
     const layout = getCylinderBadgeLayout(ch, "STANDALONE", 1, "107%");
-    assert.strictEqual(layout.topText, "160.0 Bar");
+    assert.strictEqual(layout.topText, "160.0");
     assert.strictEqual(layout.bottomText, "107%");
     assert.strictEqual(layout.pct, 107);
     assert.strictEqual(layout.alertLabel, "센서한계");
@@ -645,16 +645,16 @@ try {
   const simpleSrc = readSrc("src", "components", "dashboard", "SimpleMonitorView.tsx");
   const engineSrc = readSrc("server", "lib", "smart-ai-engine.js");
 
-  check("types.ts: APP_UPDATE_STAMP v2.30 스탬프 + 신규 헬퍼 export", () => {
-    assert.ok(APP_UPDATE_STAMP.startsWith("v2.30 · 업데이트: "));
+  check("types.ts: APP_UPDATE_STAMP v2.31 스탬프(v2.30 경고 기능 유지) + 헬퍼 export", () => {
+    assert.ok(APP_UPDATE_STAMP.startsWith("v2.31 · 업데이트: "));
     assert.ok(APP_UPDATE_STAMP.includes("과충전/센서한계"));
     assert.ok(typesSrc.includes("export function getCylinderPressureAlert"));
     assert.ok(typesSrc.includes("export function getCylinderBadgeLayout"));
     assert.ok(typesSrc.includes("sensorMaxBar?: number;"));
   });
-  check("package.json: version 2.30.0 · test 스크립트에 cabinet-v230.test.mjs 포함", () => {
+  check("package.json: version 2.31.0 · test 스크립트에 cabinet-v230.test.mjs 포함", () => {
     const pkg = JSON.parse(readSrc("package.json"));
-    assert.strictEqual(pkg.version, "2.30.0");
+    assert.strictEqual(pkg.version, "2.31.0");
     assert.ok(pkg.scripts.test.includes("node tools/cabinet-v230.test.mjs"));
   });
   check("ThreeBankAssemblyCanvas.tsx: 위줄 = 대기 압력(standbyPressureText) · 아래줄 = %(subText) 순서", () => {

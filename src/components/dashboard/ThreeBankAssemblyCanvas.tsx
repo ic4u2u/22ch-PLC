@@ -1059,10 +1059,12 @@ function drawOverlayHud(
     // '실측대기'처럼 3글자 이상인 문구도 잘리지 않게 캡슐 폭을 늘립니다.
     // v2.29: 대기중 실린더는 % 아래에 현재 압력 한 줄을 함께 넣도록 캡슐을 세로로 키웁니다.
     // v2.30: 순서를 바꿔 위줄 = 현재 압력(예: "50.0 Bar"), 아래줄 = {pct}% 로 표시합니다.
+    // v2.31: Bar 단위 문구가 빠져 짧아진 압력 숫자("148.0" 등)에 맞춰 캡슐 폭을 줄입니다 —
+    //        PSI/MPa처럼 단위 문구가 붙는 경우만 최대 80px를 유지하고, 실린더 폭 안에 깔끔히 들어오게 합니다.
     //        과충전/센서한계면 캡슐 위에 빨간 경고 태그("과충전"/"센서한계")를 겹침 없이 따로 그립니다.
     const hasAlertTag = Boolean(alertLabel);
     const capW = standbyPressureText
-      ? Math.max(80, Math.round(standbyPressureText.length * 9.4) + 16)
+      ? Math.min(80, Math.max(58, Math.round(standbyPressureText.length * 9.6) + 16))
       : text.length >= 3
         ? 78
         : text.length === 2

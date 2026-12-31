@@ -1,13 +1,13 @@
 {
   "name": "plc-24ch-monitoring-system",
-  "version": "2.30.0",
+  "version": "2.31.0",
   "private": true,
   "scripts": {
     "dev": "next dev -H 0.0.0.0 -p 3000",
     "build": "next build",
     "start": "next start -H 0.0.0.0 -p 3000",
     "lint": "next lint",
-    "test": "node tools/pressure-percent.test.mjs && node tools/depletion-mode.test.mjs && node tools/webgl-guard.test.mjs && node tools/standalone-supply.test.mjs && node tools/unwired-sensor.test.mjs && node tools/cabinet-v228.test.mjs && node tools/cabinet-v229.test.mjs && node tools/cabinet-v230.test.mjs",
+    "test": "node tools/pressure-percent.test.mjs && node tools/depletion-mode.test.mjs && node tools/webgl-guard.test.mjs && node tools/standalone-supply.test.mjs && node tools/unwired-sensor.test.mjs && node tools/cabinet-v228.test.mjs && node tools/cabinet-v229.test.mjs && node tools/cabinet-v230.test.mjs && node tools/cabinet-v231.test.mjs",
     "sim:plc": "node server/mock-plc.js",
     "sim:bridge": "node server/plc-ws-bridge.js",
     "dev:all": "concurrently \"npm run sim:plc\" \"npm run sim:bridge\" \"npm run dev\""

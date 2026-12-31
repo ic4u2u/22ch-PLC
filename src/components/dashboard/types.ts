@@ -54,10 +54,10 @@ export function getOperationStatusOptionLabel(status: CylinderOperationStatus): 
 
 // 상용 버전 정식 출시 전까지 화면 상단에 표시할 최신 버전 및 업데이트 일시 스탬프
 // SSR과 클라이언트 번들 간 텍스트 불일치(React #418)를 막기 위해 고정 상수로 관리합니다.
-const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-31 10:10";
+const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-31 10:45";
 
 export const APP_UPDATE_STAMP =
-  `v2.30 · 업데이트: ${BUILD_DATE_STAMP} (대기 실린더 배지 압력 위·% 아래 순서 변경 · 100% 초과 숫자% 표시 · 과충전/센서한계 경고)`;
+  `v2.31 · 업데이트: ${BUILD_DATE_STAMP} (과충전/센서한계 카드 배경 구분 — 과충전은 어두운 배경·빨간 테두리만, 센서한계만 전체 빨간 배경 · 공급압력 숫자 강조 정리)`;
 
 export type FacilityZone = "CABINET" | "AUTO_CHANGE";
 
@@ -638,9 +638,11 @@ export function formatChannelPressure(
 }
 
 /**
- * 대기중(예비) 실린더 캡슐 배지의 윗줄에 표시할 현재 압력 문구 (v2.29 추가 · v2.30 위줄로 이동)
+ * 대기중(예비) 실린더 캡슐 배지의 윗줄에 표시할 현재 압력 문구 (v2.29 추가 · v2.30 위줄로 이동 · v2.31 Bar 단위 문구 제거)
  *  · 대기중(label "대기중") 실린더만 해당 — 공급중·점검중·사용안함·센서고장·실측대기·미연결·교체필요는 null
- *  · 단위 토글(PSI/Bar/MPa/%)을 그대로 따르되, % 단위일 때는 %가 두 번 겹치지 않도록 bar로 표시합니다.
+ *  · v2.31: Bar 단위(기본값)와 % 단위일 때의 bar fallback은 단위 문구 없이 숫자만 반환합니다.
+ *      예) Bar → "148.0" · "50.0"   (% 단위일 때는 %가 두 번 겹치지 않도록 bar 숫자만 표시)
+ *  · PSI / MPa 단위로 토글한 경우에만 단위 혼동 방지를 위해 "725 PSI" / "5.00 MPa"처럼 단위 문구를 유지합니다.
  *  · v2.30 배지 순서: 위줄 = 이 압력 문구, 아래줄 = "{pct}%" (getCylinderBadgeLayout 참고)
  */
 export function getStandbyPressureBadgeText(
@@ -668,7 +670,8 @@ export function getStandbyPressureBadgeText(
   const display = getCylinderDisplayState(ch, mode, { unavailable });
   if (display.label !== "대기중" || display.isOpen) return null;
   const bar = Number(ch.pressureBar || 0);
-  if (unit === 3) return `${bar.toFixed(1)} Bar`;
+  // v2.31: Bar(기본값)·% 단위 fallback은 "Bar" 문구 없이 숫자만 표시 — PSI/MPa만 단위 문구 유지
+  if (unit === 1 || unit === 3) return formatPressureByUnit(bar, 1, ch.maxBar);
   return `${formatPressureByUnit(bar, unit, ch.maxBar)} ${getUnitLabel(unit)}`;
 }
 
@@ -848,6 +851,49 @@ export function getCylinderBadgeLayout(
     overcharge: alert.overcharge,
     sensorLimit: alert.sensorLimit,
   };
+}
+
+/**
+ * 실린더 카드 배경 톤 (v2.31)
+ *  · "SENSOR_LIMIT": 센서한계(>= sensorMaxBar) — 실제 위험이므로 카드 전체 빨간 그라데이션
+ *  · "OVERCHARGE": 과충전(>105%) — 카드 전체를 붉게 물들이지 않고 기본 어두운 배경 + 빨간 테두리·링만 강조
+ *  · null: 해당 없음 (기존 DANGER / SENSOR_FAULT / REPLACE 분기를 그대로 사용)
+ */
+export type PressureCardTone = "SENSOR_LIMIT" | "OVERCHARGE" | null;
+
+/** A/B 실린더의 과충전·센서한계 경고를 카드 배경 톤으로 합칩니다 — 센서한계가 과충전보다 우선 (v2.31) */
+export function getPressureCardTone(
+  alerts: Array<Pick<CylinderPressureAlert, "sensorLimit" | "overcharge">>
+): PressureCardTone {
+  if (alerts.some((a) => a.sensorLimit)) return "SENSOR_LIMIT";
+  if (alerts.some((a) => a.overcharge)) return "OVERCHARGE";
+  return null;
+}
+
+/** 센서한계 카드 배경 — 실제 위험이므로 기존 위험(DANGER)과 같은 카드 전체 빨간 그라데이션 유지 (v2.31) */
+export const SENSOR_LIMIT_CARD_CLASS =
+  "border-rose-500 bg-gradient-to-b from-rose-950/70 via-slate-900 to-slate-950 ring-1 ring-rose-500/70";
+
+/** 과충전 카드 배경 — 기본 어두운 배경 유지 + 빨간 테두리(border-rose-500)·링만 강조, 카드 전체를 붉게 물들이지 않음 (v2.31) */
+export const OVERCHARGE_CARD_CLASS =
+  "border-rose-500 bg-gradient-to-b from-[#0e203d] via-[#091529] to-[#040a16] ring-2 ring-rose-500/70";
+
+/**
+ * 상단 '공급압력' 숫자 강조 여부 (v2.31)
+ *  · 기존 규칙 유지: PLC 소진 위험(DANGER) 또는 표시 채널 자체가 DANGER
+ *  · 센서한계(>= sensorMaxBar)는 카드가 전체 빨간 경고이므로 숫자도 강조
+ *  · 과충전은 '실제로 공급 중인(밸브 OPEN) 채널'이 과충전일 때만 강조
+ *      예) A 공급중(정상)·B 대기중 과충전이면 정상 공급 중인 A의 숫자는 빨갛게 하지 않습니다.
+ */
+export function shouldHighlightSupplyPressure(input: {
+  hasDanger: boolean;
+  activeStatusDanger: boolean;
+  hasSensorLimit: boolean;
+  activeIsSupply: boolean;
+  activeOvercharge: boolean;
+}): boolean {
+  if (input.hasDanger || input.activeStatusDanger || input.hasSensorLimit) return true;
+  return Boolean(input.activeIsSupply && input.activeOvercharge);
 }
 
 export function getUnitLabel(unit: PressureUnit): string {

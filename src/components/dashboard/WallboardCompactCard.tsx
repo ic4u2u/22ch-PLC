@@ -22,7 +22,9 @@ import {
   getBankFacilityMeta,
   getCylinderDisplayState,
   getCylinderOperationStatus,
+  getCylinderPressureAlert,
   getDisplayGasName,
+  getPressureCardTone,
   getGasPhysicsMeta,
   getPressurePercent,
   getUiText,
@@ -263,6 +265,12 @@ export function OneScreenCylinderCard({
   const hasFault =
     chA.status === "SENSOR_FAULT" || chB.status === "SENSOR_FAULT";
   const hasWarn = chA.status === "WARN" || chB.status === "WARN";
+  // v2.31: 과충전(>105%)·센서 한계(>=sensorMaxBar) 카드 배경 구분 —
+  //  과충전은 기본 어두운 배경(slate) + 빨간 테두리·링만, 센서한계만 카드 전체 빨간 배경 유지
+  const pressureCardTone = getPressureCardTone([
+    getCylinderPressureAlert(chA, mode),
+    getCylinderPressureAlert(chB, mode),
+  ]);
 
   // v2.30: 숫자 %는 100% 초과 표시하되 게이지 바늘 각도는 0~100%로 클램프
   const angleA = -120 + (clampPercent(visA.pct) / 100) * 240;
@@ -271,8 +279,10 @@ export function OneScreenCylinderCard({
   return (
     <div
       className={`h-full flex flex-col justify-between rounded-2xl border-2 p-2.5 transition-all shadow-md ${
-        hasDanger
+        hasDanger || pressureCardTone === "SENSOR_LIMIT"
           ? "border-rose-500 bg-gradient-to-b from-rose-950/50 to-slate-950 animate-pulse"
+          : pressureCardTone === "OVERCHARGE"
+          ? "border-rose-500 bg-slate-900/95 ring-2 ring-rose-500/70"
           : hasFault
           ? "border-purple-500 bg-gradient-to-b from-purple-950/45 to-slate-950"
           : hasWarn
@@ -281,7 +291,7 @@ export function OneScreenCylinderCard({
       }`}
       style={{
         borderColor:
-          hasDanger || hasFault || hasWarn ? undefined : chA.color || "#0ea5e9",
+          hasDanger || hasFault || hasWarn || pressureCardTone ? undefined : chA.color || "#0ea5e9",
         borderTopWidth: "5px",
       }}
     >

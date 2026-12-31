@@ -10,7 +10,7 @@
  *   2) PLC연동(PLC_LINKED) 모드: 상부 6개 뱅크는 기존처럼 실제 PLC 밸브·교체압력 기준으로만 동작하고
  *      (0.2 bar 중간 압력 절체 없음), 하단 5개 외부 캐비닛(6~10번, isExternalCabinet)만 0.2 bar 절체 적용.
  *   3) 대기중 실린더 % 캡슐 아래 현재 압력 문구(getStandbyPressureBadgeText):
- *        · 대기중 실린더만 "50.0 Bar" 등 현재 압력 반환 (단위 토글 연동, % 단위일 때는 bar로 표기)
+ *        · 대기중 실린더만 "50.0" 등 현재 압력 반환 (v2.31 Bar 단위 문구 제거 — PSI/MPa는 단위 유지, % 단위일 때는 bar 숫자)
  *        · 공급중·센서고장·실측대기·미연결·점검중·사용안함·교체필요는 null
  *   4) 소스 회귀: SimpleMonitorView / SystemModals / ThreeBankAssemblyCanvas / ThreeCylinderCanvas /
  *      smart-ai-engine.js / plc-ws-bridge.js 가 같은 적용 범위 규칙을 쓰는지 확인.
@@ -527,22 +527,24 @@ try {
     ...over,
   });
 
-  check("대기중 실린더(50.0 bar, Bar 단위) → 캡슐 아래 \"50.0 Bar\"", () => {
+  check("대기중 실린더(50.0 bar, Bar 단위) → 정수 없는 압력 숫자만 \"50.0\" (v2.31 Bar 문구 제거)", () => {
     const ch = baseCh();
     assert.strictEqual(getCylinderDisplayState(ch, "STANDALONE").label, "대기중");
-    assert.strictEqual(getStandbyPressureBadgeText(ch, "STANDALONE", 1), "50.0 Bar");
-    assert.strictEqual(getStandbyPressureBadgeText(ch, "PLC_LINKED", 1), "50.0 Bar");
+    assert.strictEqual(getStandbyPressureBadgeText(ch, "STANDALONE", 1), "50.0");
+    assert.strictEqual(getStandbyPressureBadgeText(ch, "PLC_LINKED", 1), "50.0");
   });
-  check("단위 토글 연동: MPa → \"5.00 MPa\" · PSI → \"725 PSI\"", () => {
+  check("Bar 단위 문구 없음(숫자만) · 단위 토글 연동: MPa → \"5.00 MPa\" · PSI → \"725 PSI\"", () => {
     const ch = baseCh();
+    assert.strictEqual(getStandbyPressureBadgeText(ch, "STANDALONE", 1).includes("Bar"), false);
     assert.strictEqual(getStandbyPressureBadgeText(ch, "STANDALONE", 2), "5.00 MPa");
     assert.strictEqual(getStandbyPressureBadgeText(ch, "STANDALONE", 0), "725 PSI");
   });
-  check("% 단위일 때는 %를 두 번 쓰지 않고 bar로 표시(\"50.0 Bar\")", () => {
+  check("% 단위일 때는 %·Bar 문구 없이 bar 숫자만 표시(\"50.0\")", () => {
     const ch = baseCh();
     const t = getStandbyPressureBadgeText(ch, "STANDALONE", 3);
-    assert.strictEqual(t, "50.0 Bar");
+    assert.strictEqual(t, "50.0");
     assert.strictEqual(t.includes("%"), false);
+    assert.strictEqual(t.includes("Bar"), false);
   });
   check("공급중 실린더(valveState 0) → null (한 줄 %만 유지)", () => {
     const ch = baseCh({ valveState: 0, status: "NORMAL", pressureBar: 110.0 });
@@ -573,10 +575,10 @@ try {
     const ch = baseCh({ pressureBar: 3.0, status: "DANGER" });
     assert.strictEqual(getStandbyPressureBadgeText(ch, "STANDALONE", 1), null);
   });
-  check("아세틸렌(maxBar 25) 대기 24 bar → \"24.0 Bar\", % 단위에서도 bar 표시", () => {
+  check("아세틸렌(maxBar 25) 대기 24 bar → \"24.0\" (숫자만), % 단위에서도 \"24.0\"", () => {
     const ch = baseCh({ pressureBar: 24.0, maxBar: 25.0, dangerBar: 5.0 });
-    assert.strictEqual(getStandbyPressureBadgeText(ch, "STANDALONE", 1), "24.0 Bar");
-    assert.strictEqual(getStandbyPressureBadgeText(ch, "STANDALONE", 3), "24.0 Bar");
+    assert.strictEqual(getStandbyPressureBadgeText(ch, "STANDALONE", 1), "24.0");
+    assert.strictEqual(getStandbyPressureBadgeText(ch, "STANDALONE", 3), "24.0");
   });
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -623,9 +625,9 @@ try {
     assert.ok(svgGraphicSrc.includes("depletionAlarmMode={standalone ? \"STANDALONE\" : \"PLC_LINKED\"}"));
     assert.ok(simpleSrc.includes("unit={unit}\n            dataUnavailable={isWaitingMeasure}") || simpleSrc.includes("unit={unit}"));
   });
-  check("types.ts: APP_UPDATE_STAMP v2.30 스탬프 (v2.29 기능 유지 · 대기 압력 표시 함수 존재)", () => {
-    // v2.30에서 스탬프가 v2.30으로 올라갔으므로 버전 표기만 최신으로 확인합니다.
-    assert.ok(APP_UPDATE_STAMP.startsWith("v2.30 · 업데이트: "));
+  check("types.ts: APP_UPDATE_STAMP v2.31 스탬프 (v2.29 기능 유지 · 대기 압력 표시 함수 존재)", () => {
+    // v2.31에서 스탬프가 v2.31로 올라갔으므로 버전 표기만 최신으로 확인합니다.
+    assert.ok(APP_UPDATE_STAMP.startsWith("v2.31 · 업데이트: "));
     assert.ok(typesSrc.includes("export function getStandbyPressureBadgeText"));
   });
 } finally {

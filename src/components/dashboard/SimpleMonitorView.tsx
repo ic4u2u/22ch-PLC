@@ -25,12 +25,16 @@ import {
   getCylinderOperationStatus,
   getCylinderPressureAlert,
   getDisplayGasName,
+  getPressureCardTone,
   getOperationStatusLabel,
   getOperationStatusOptionLabel,
   getPressurePercent,
   getUnitLabel,
+  OVERCHARGE_CARD_CLASS,
   pickActiveSupplyChannel,
   resolveCabinetStartMode,
+  SENSOR_LIMIT_CARD_CLASS,
+  shouldHighlightSupplyPressure,
 } from "./types";
 import { BankPairItem } from "./GasFilterBar";
 import ThreeBankAssemblyCanvas from "./ThreeBankAssemblyCanvas";
@@ -425,6 +429,8 @@ export default function SimpleMonitorView({
     const hasSensorLimit = alertA.sensorLimit || alertB.sensorLimit;
     const hasOvercharge = alertA.overcharge || alertB.overcharge;
     const pressureAlertLabel = hasSensorLimit ? "센서한계" : hasOvercharge ? "과충전" : null;
+    // v2.31: 과충전은 어두운 배경 + 빨간 테두리만, 센서한계만 카드 전체 빨간 그라데이션
+    const pressureCardTone = getPressureCardTone([alertA, alertB]);
 
     // A/B 둘 다 점검중·사용안함이면 뱅크 상태를 [점검중 / 미사용]으로 표시
     const bothOutOfService = aOutOfService && bOutOfService;
@@ -557,12 +563,21 @@ export default function SimpleMonitorView({
         ? "border border-emerald-400/70 bg-gradient-to-b from-emerald-600/35 to-slate-950 text-emerald-200"
         : "border border-slate-600/80 bg-gradient-to-b from-slate-800 to-slate-950 text-slate-200";
 
+    // v2.31: 공급압력 숫자 강조 — 기존 DANGER 규칙 유지 + 센서한계 또는 실제 공급 중인 채널이 과충전일 때만
+    //  (A 공급중·B만 과충전이면 정상 공급 중인 A의 숫자는 강조하지 않음)
+    const activeAlert = activePick.side === "A" ? alertA : alertB;
     const activeIsDangerTone =
       !isWaitingMeasure &&
       activeOpStatus === "NORMAL" &&
       !activeUnavailable &&
       !activeUnwired &&
-      (hasDanger || activeCh.status === "DANGER" || Boolean(pressureAlertLabel));
+      shouldHighlightSupplyPressure({
+        hasDanger,
+        activeStatusDanger: activeCh.status === "DANGER",
+        hasSensorLimit,
+        activeIsSupply: activePick.isSupply,
+        activeOvercharge: activeAlert.overcharge,
+      });
     const activePressureText =
       activeOpStatus === "UNUSED"
         ? "미사용"
@@ -595,19 +610,21 @@ export default function SimpleMonitorView({
             : undefined
         }
         className={`h-full min-w-0 cursor-pointer flex flex-col rounded-2xl border-2 px-[clamp(0.35rem,0.55vw,0.9rem)] pt-[clamp(0.3rem,0.45vh,0.7rem)] pb-[clamp(0.35rem,0.55vh,0.8rem)] text-center transition-all hover:brightness-110 ${
-          pressureAlertLabel
-            ? "border-red-400 bg-gradient-to-b from-red-950/80 via-rose-950/60 to-slate-950 ring-2 ring-red-400/80"
-            : hasDanger
-            ? "border-rose-500 bg-gradient-to-b from-rose-950/70 via-slate-900 to-slate-950 ring-1 ring-rose-500/70"
+          pressureCardTone === "SENSOR_LIMIT" || hasDanger
+            ? SENSOR_LIMIT_CARD_CLASS
+            : pressureCardTone === "OVERCHARGE"
+            ? OVERCHARGE_CARD_CLASS
             : hasFault
             ? "border-purple-500 bg-gradient-to-b from-purple-950/60 via-slate-900 to-slate-950"
             : "bg-gradient-to-b from-[#0e203d] via-[#091529] to-[#040a16]"
         }`}
         style={{
-          borderColor: pressureAlertLabel || hasDanger || hasFault ? undefined : `${gasColor}dd`,
+          borderColor: pressureCardTone || hasDanger || hasFault ? undefined : `${gasColor}dd`,
           borderTopWidth: "6px",
           boxShadow:
-            hasDanger || hasFault
+            pressureCardTone === "OVERCHARGE"
+              ? "0 0 0 2px rgba(244,63,94,0.75), 0 10px 25px rgba(0,0,0,0.6)"
+              : hasDanger || hasFault || pressureCardTone === "SENSOR_LIMIT"
               ? "0 10px 25px rgba(0,0,0,0.6)"
               : `inset 0 1px 0 rgba(255,255,255,0.14), 0 8px 24px ${gasColor}28, 0 10px 20px rgba(0,0,0,0.55)`,
         }}
