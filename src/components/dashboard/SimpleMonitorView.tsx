@@ -23,6 +23,7 @@ import {
   getCabinetStartModeLabel,
   getCylinderDisplayState,
   getCylinderOperationStatus,
+  getCylinderPressureAlert,
   getDisplayGasName,
   getOperationStatusLabel,
   getOperationStatusOptionLabel,
@@ -334,6 +335,8 @@ export default function SimpleMonitorView({
         if (st.unavailable || !st.inService) return false;
         // 교체필요·센서점검은 두 모드 공통, 주의(예고압력)는 압력만 보는 단독 모드에서 포함
         if (st.tone === "REPLACE" || st.tone === "FAULT") return true;
+        // v2.30: 과충전(>105%)·센서 한계(>=sensorMaxBar) 도 특이사항으로 집계
+        if (getCylinderPressureAlert(c, depletionAlarmMode).label) return true;
         if (depletionAlarmMode === "STANDALONE") return st.tone === "WARN";
         return c.status === "DANGER"; // PLC연동: 기존 기준 유지
       });
@@ -358,6 +361,9 @@ export default function SimpleMonitorView({
     });
     const aInService = displayA.inService;
     const bInService = displayB.inService;
+    // v2.30: 과충전(>105%)·센서 한계(>=sensorMaxBar) 위험 — 미연결·실측불가·점검중·사용안함은 제외
+    const alertA = getCylinderPressureAlert(chA, depletionAlarmMode, { unavailable: aUnavailable });
+    const alertB = getCylinderPressureAlert(chB, depletionAlarmMode, { unavailable: bUnavailable });
     // 점검중·미사용·미연결·실측대기 실린더는 밸브가 열려 있어도 공급중으로 표시하지 않습니다(두 모드 공통).
     const isAOpen = displayA.isOpen;
     const isBOpen = displayB.isOpen;
@@ -387,13 +393,15 @@ export default function SimpleMonitorView({
       !aUnavailable &&
       (displayA.tone === "REPLACE" ||
         displayA.tone === "FAULT" ||
-        displayA.tone === "WARN");
+        displayA.tone === "WARN" ||
+        Boolean(alertA.label));
     const isBAlert =
       !bOutOfService &&
       !bUnavailable &&
       (displayB.tone === "REPLACE" ||
         displayB.tone === "FAULT" ||
-        displayB.tone === "WARN");
+        displayB.tone === "WARN" ||
+        Boolean(alertB.label));
 
     // 단독 모드에서는 밸브가 열려 있어도 압력 기준 '교체필요'로 표시하므로 위험(DANGER) 표기를 쓰지 않습니다.
     // · v2.27 페일세이프: PLC연동에서도 PLC 소진비트가 원인이 아닌 '실측 압력 교체압력 이하' 소진은
@@ -413,6 +421,10 @@ export default function SimpleMonitorView({
       warnPressureEnabled &&
       ((!aUnavailable && !aOutOfService && chA.status === "WARN") ||
         (!bUnavailable && !bOutOfService && chB.status === "WARN"));
+    // v2.30: 과충전·센서한계 (센서한계가 과충전보다 우선 표시)
+    const hasSensorLimit = alertA.sensorLimit || alertB.sensorLimit;
+    const hasOvercharge = alertA.overcharge || alertB.overcharge;
+    const pressureAlertLabel = hasSensorLimit ? "센서한계" : hasOvercharge ? "과충전" : null;
 
     // A/B 둘 다 점검중·사용안함이면 뱅크 상태를 [점검중 / 미사용]으로 표시
     const bothOutOfService = aOutOfService && bOutOfService;
@@ -481,6 +493,17 @@ export default function SimpleMonitorView({
           label: `⏸️ ${bankOutOfServiceLabel}`,
           cls: "border-slate-500/70 bg-gradient-to-b from-slate-700/60 to-slate-950 text-slate-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]",
         }
+      : pressureAlertLabel
+      ? {
+          label: `🚨 ${pressureAlertLabel} (${
+            alertA.label && alertB.label
+              ? "좌·우(A/B)"
+              : alertA.label
+              ? "좌측 A"
+              : "우측 B"
+          })`,
+          cls: "border-rose-300 bg-gradient-to-b from-red-600/80 to-rose-950 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.35)] animate-pulse",
+        }
       : hasDanger
       ? {
           label: `🚨 위험 (${replaceSideLabel})`,
@@ -539,7 +562,7 @@ export default function SimpleMonitorView({
       activeOpStatus === "NORMAL" &&
       !activeUnavailable &&
       !activeUnwired &&
-      (hasDanger || activeCh.status === "DANGER");
+      (hasDanger || activeCh.status === "DANGER" || Boolean(pressureAlertLabel));
     const activePressureText =
       activeOpStatus === "UNUSED"
         ? "미사용"
@@ -572,14 +595,16 @@ export default function SimpleMonitorView({
             : undefined
         }
         className={`h-full min-w-0 cursor-pointer flex flex-col rounded-2xl border-2 px-[clamp(0.35rem,0.55vw,0.9rem)] pt-[clamp(0.3rem,0.45vh,0.7rem)] pb-[clamp(0.35rem,0.55vh,0.8rem)] text-center transition-all hover:brightness-110 ${
-          hasDanger
+          pressureAlertLabel
+            ? "border-red-400 bg-gradient-to-b from-red-950/80 via-rose-950/60 to-slate-950 ring-2 ring-red-400/80"
+            : hasDanger
             ? "border-rose-500 bg-gradient-to-b from-rose-950/70 via-slate-900 to-slate-950 ring-1 ring-rose-500/70"
             : hasFault
             ? "border-purple-500 bg-gradient-to-b from-purple-950/60 via-slate-900 to-slate-950"
             : "bg-gradient-to-b from-[#0e203d] via-[#091529] to-[#040a16]"
         }`}
         style={{
-          borderColor: hasDanger || hasFault ? undefined : `${gasColor}dd`,
+          borderColor: pressureAlertLabel || hasDanger || hasFault ? undefined : `${gasColor}dd`,
           borderTopWidth: "6px",
           boxShadow:
             hasDanger || hasFault
@@ -863,8 +888,8 @@ export default function SimpleMonitorView({
             >
               {attentionChannels.length > 0
                 ? depletionAlarmMode === "PLC_LINKED"
-                  ? `교체·점검 ${attentionChannels.length}건 (클릭)`
-                  : `교체·주의·점검 ${attentionChannels.length}건 (클릭)`
+                  ? `교체·점검·과충전 ${attentionChannels.length}건 (클릭)`
+                  : `교체·주의·점검·과충전 ${attentionChannels.length}건 (클릭)`
                 : isWaitingMeasure
                 ? "실측대기 (측정값 없음)"
                 : "전 뱅크 이상 없음"}

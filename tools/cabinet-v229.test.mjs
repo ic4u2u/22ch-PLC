@@ -614,18 +614,18 @@ try {
     assert.ok(bankCanvasSrc.includes("inst.bStandbyPressureText"));
     assert.ok(bankCanvasSrc.includes("ctx.fillText(subText, cx, capY + 30);"));
   });
-  check("ThreeCylinderCanvas.tsx: HTML % 캡슐에 대기 실린더 압력 두 번째 줄", () => {
+  check("ThreeCylinderCanvas.tsx: HTML % 캡슐에 대기 실린더 압력 두 번째 줄 (v2.30: 위줄 압력 · 아래줄 %로 순서 변경)", () => {
     assert.ok(cylCanvasSrc.includes("getStandbyPressureBadgeText(ch, depletionAlarmMode, unit)"));
-    assert.ok(cylCanvasSrc.includes("{standbyPressureText && ("));
+    assert.ok(cylCanvasSrc.includes("{standbyPressureText ? ("));
   });
   check("CylinderSvgGraphic.tsx · WallboardCompactCard: ThreeCylinderCanvas에 unit 전달", () => {
     assert.ok((svgGraphicSrc.match(/unit=\{unit\}/g) || []).length >= 2);
     assert.ok(svgGraphicSrc.includes("depletionAlarmMode={standalone ? \"STANDALONE\" : \"PLC_LINKED\"}"));
     assert.ok(simpleSrc.includes("unit={unit}\n            dataUnavailable={isWaitingMeasure}") || simpleSrc.includes("unit={unit}"));
   });
-  check("types.ts: APP_UPDATE_STAMP v2.29 스탬프", () => {
-    assert.ok(APP_UPDATE_STAMP.startsWith("v2.29 · 업데이트: "));
-    assert.ok(APP_UPDATE_STAMP.includes("단독 모드 11뱅크 전체 시작뱅크·우클릭 적용·대기 실린더 현재 압력 표시"));
+  check("types.ts: APP_UPDATE_STAMP v2.30 스탬프 (v2.29 기능 유지 · 대기 압력 표시 함수 존재)", () => {
+    // v2.30에서 스탬프가 v2.30으로 올라갔으므로 버전 표기만 최신으로 확인합니다.
+    assert.ok(APP_UPDATE_STAMP.startsWith("v2.30 · 업데이트: "));
     assert.ok(typesSrc.includes("export function getStandbyPressureBadgeText"));
   });
 } finally {

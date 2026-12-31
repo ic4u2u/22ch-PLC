@@ -159,6 +159,8 @@ function createDefaultChannelConfigs() {
       gasCode: gas.code,
       color: gas.color,
       maxBar: isAcetylene ? 25.0 : 150.0,
+      // v2.30: 뱅크별 압력센서 측정 상한 — 상부 1~5번 160.0 bar / 하부 6~11번 206.7 bar
+      sensorMaxBar: bankIdx >= 0 && bankIdx <= 4 ? 160.0 : 206.7,
       warnBar: isAcetylene ? 8.0 : 35.0,
       dangerBar: isAcetylene ? 5.0 : 7.0,
       calibrationOffset: 0.0,
@@ -337,6 +339,27 @@ function initDatabase() {
       }
     } catch {}
   }
+
+  // [v2.30 마이그레이션] 기존 채널 설정에 뱅크별 압력센서 상한(sensorMaxBar)이 없거나 값이 다르면 채워 넣습니다.
+  //  · 상부 1~5번 뱅크 160.0 bar / 하부 6~11번 뱅크 206.7 bar (plc-address-map.js 와 동일한 하드웨어 상한)
+  try {
+    const chRow = getSettingStmt.get("channel_configs");
+    if (chRow) {
+      const parsedChs = JSON.parse(chRow.value);
+      if (Array.isArray(parsedChs) && parsedChs.length === CHANNEL_COUNT) {
+        let changed = false;
+        const patched = parsedChs.map((ch, idx) => {
+          const expected = idx < 10 ? 160.0 : 206.7; // idx 0~9 = 1~5번 뱅크, idx 10~21 = 6~11번 뱅크
+          if (Number(ch.sensorMaxBar) !== expected) {
+            changed = true;
+            return { ...ch, sensorMaxBar: expected };
+          }
+          return ch;
+        });
+        if (changed) upsertSettingStmt.run("channel_configs", JSON.stringify(patched));
+      }
+    }
+  } catch {}
 
   // 최초 1회 마이그레이션 완료 표시 (이후 사용자가 저장한 임계값은 재시작해도 그대로 유지)
   if (!getSettingStmt.get("acetylene_threshold_migrated_v1")) {

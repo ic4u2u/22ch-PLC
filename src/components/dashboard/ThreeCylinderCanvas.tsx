@@ -16,6 +16,8 @@ import {
   CylinderDisplayTone,
   DepletionAlarmMode,
   PressureUnit,
+  clampPercent,
+  getCylinderBadgeLayout,
   getCylinderDisplayState,
   getPressurePercent,
   getStandbyPressureBadgeText,
@@ -357,7 +359,8 @@ function draw2DFallbackCylinder(
   const bodyTop = 88;
   const bodyBottom = 258;
   const bodyH = bodyBottom - bodyTop;
-  const pctRatio = Math.max(0.05, Math.min(1, inst.pct / 100));
+  // v2.30: 2D 폴백 수위는 0~100%로 클램프 (숫자 %만 100% 초과 표시)
+  const pctRatio = Math.max(0.05, clampPercent(inst.pct) / 100);
 
   const fillColor = inst.isFault
     ? "#c084fc"
@@ -771,7 +774,8 @@ function renderTick() {
       const ctx = inst.canvas.getContext("2d");
       if (!ctx) continue;
 
-      const pctRatio = Math.max(0.05, Math.min(1, inst.pct / 100));
+      // v2.30: 3D 실린더 수위는 0~100%로 클램프 (과충전 105% 등에도 화면이 넘치지 않음)
+      const pctRatio = Math.max(0.05, clampPercent(inst.pct) / 100);
       fillMesh.scale.y = pctRatio;
       fillMesh.position.y = 0.18 + (1.7 * pctRatio) / 2;
 
@@ -916,6 +920,9 @@ export default function ThreeCylinderCanvas({
     ch.pressureUnavailable || ch.isUnwiredSensor ? 0 : getPressurePercent(ch.pressureBar, ch.maxBar);
   // v2.29: 대기중 실린더는 % 캡슐 아래에 현재 압력을 한 줄 더 표시 (공급중·점검·미사용·고장·미연결은 null)
   const standbyPressureText = getStandbyPressureBadgeText(ch, depletionAlarmMode, unit);
+  // v2.30: 배지 순서 — 대기중이면 윗줄 현재 압력 · 아래줄 {pct}%, 그 외 한 줄. 과충전/센서한계 빨간 경고 태그
+  const badgeLayout = getCylinderBadgeLayout(ch, depletionAlarmMode, unit, `${pct}%`);
+  const pressureAlertLabel = badgeLayout.alertLabel;
 
   const latestPayloadRef = useRef<Omit<CylinderInstance, "id" | "canvas">>({
     pct,
@@ -1005,14 +1012,36 @@ export default function ThreeCylinderCanvas({
         height={RENDER_H}
         className="h-full w-full drop-shadow-[0_8px_14px_rgba(0,0,0,0.75)]"
       />
-      {/* 고시인성 2D 잔량 % 캡슐 뱃지 (4K에서도 100% 선명) — v2.29: 대기중 실린더는 % 아래 현재 압력 한 줄 추가 */}
+      {/* v2.30: 과충전(>105%)·센서한계(>=sensorMaxBar) 빨간 경고 태그 — % 캡슐·실린더 그래픽과 겹치지 않게 위쪽에 분리 표시 */}
+      {pressureAlertLabel && (
+        <span className="pointer-events-none absolute top-[36%] left-1/2 z-10 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-md border border-rose-200/90 bg-red-600/95 px-1.5 py-0.5 text-[clamp(0.55rem,0.66vw,1.05rem)] font-black leading-none text-white shadow-[0_0_10px_rgba(220,38,38,0.75)] animate-pulse">
+          {pressureAlertLabel}
+        </span>
+      )}
+      {/* 고시인성 2D 잔량 % 캡슐 뱃지 (4K에서도 100% 선명) — v2.29: 대기중 실린더는 압력 한 줄 추가 → v2.30: 위줄 현재 압력 · 아래줄 {pct}% 로 순서 변경 */}
       <span
-        className={`pointer-events-none absolute top-[54%] left-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center justify-center whitespace-nowrap rounded-md border border-white/30 bg-slate-950/80 font-mono font-black text-white shadow ${badgeClassName}`}
+        className={`pointer-events-none absolute top-[54%] left-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center justify-center whitespace-nowrap rounded-md border ${
+          pressureAlertLabel ? "border-rose-300/90 bg-rose-950/90" : "border-white/30 bg-slate-950/80"
+        } font-mono font-black text-white shadow ${badgeClassName}`}
       >
-        <span className="leading-none">{pct}%</span>
-        {standbyPressureText && (
-          <span className="mt-[2px] text-[0.66em] font-bold leading-none tracking-tight text-cyan-200">
-            {standbyPressureText}
+        {standbyPressureText ? (
+          <>
+            <span
+              className={`text-[0.86em] leading-none ${pressureAlertLabel ? "text-rose-100" : "text-white"}`}
+            >
+              {standbyPressureText}
+            </span>
+            <span
+              className={`mt-[2px] text-[0.66em] font-bold leading-none tracking-tight ${
+                pressureAlertLabel ? "text-rose-300" : "text-cyan-200"
+              }`}
+            >
+              {pct}%
+            </span>
+          </>
+        ) : (
+          <span className={`leading-none ${pressureAlertLabel ? "text-rose-100" : "text-white"}`}>
+            {pct}%
           </span>
         )}
       </span>

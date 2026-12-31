@@ -549,9 +549,9 @@ try {
     assert.strictEqual(getPressurePercent(110, 150), 73);
     assert.notStrictEqual(getPressurePercent(110, 150), 92);
   });
-  check("아세틸렌(maxBar 25): 대기 24 bar → 96%, 50 bar면 100% 상한", () => {
+  check("아세틸렌(maxBar 25): 대기 24 bar → 96%, 50 bar면 200% (v2.30 100% 상한 해제)", () => {
     assert.strictEqual(getPressurePercent(24, 25), 96);
-    assert.strictEqual(getPressurePercent(50, 25), 100);
+    assert.strictEqual(getPressurePercent(50, 25), 200);
   });
   check("대기 실린더 %는 상단 공급압력 % 변환(formatChannelPressure)과 같은 getPressurePercent 사용", () => {
     for (const [p, max] of [

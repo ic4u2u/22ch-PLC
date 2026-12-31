@@ -19,6 +19,8 @@ import {
   CylinderOperationStatus,
   DepletionAlarmMode,
   PressureUnit,
+  clampPercent,
+  getCylinderBadgeLayout,
   getCylinderDisplayState,
   getCylinderOperationStatus,
   getPressurePercent,
@@ -54,8 +56,12 @@ interface BankAssemblyInstance {
   // 단독(소진경보 단독) 모드: 밸브·PLC 소진비트를 쓰지 않고 압력만으로 색·게이지를 결정
   standalone: boolean;
   // v2.29: 대기중 실린더 % 캡슐 배지 아래에 표시할 현재 압력 문구 (예: "50.0 Bar") — 공급중·고장·미연결 등은 null
+  // v2.30: 대기중 실린더는 현재 압력을 윗줄(주 텍스트)로, "{pct}%"를 아래줄(보조 텍스트)로 표시합니다.
   aStandbyPressureText: string | null;
   bStandbyPressureText: string | null;
+  // v2.30: 과충전(>105%)·센서 한계(>=sensorMaxBar) 빨간 경고 태그 문구 ("과충전" | "센서한계" | null)
+  aPressureAlertLabel: string | null;
+  bPressureAlertLabel: string | null;
 }
 
 interface CylinderRig {
@@ -832,7 +838,8 @@ function updateCylinderRig(
   unavailable = false,
   bubbleTime = animTime
 ) {
-  const safePct = Math.max(0.03, Math.min(1, pct / 100));
+  // v2.30: 3D 실린더 수위는 0~100%로 클램프 (숫자 %만 100% 초과 표시)
+  const safePct = Math.max(0.03, clampPercent(pct) / 100);
   const fillHeight = Math.max(0.08, safePct * (CYL_BODY_HEIGHT - 0.06));
   rig.fillMesh.scale.y = fillHeight;
   rig.fillMesh.position.y = CYL_BODY_BOTTOM + 0.02 + fillHeight / 2;
@@ -1043,22 +1050,37 @@ function drawOverlayHud(
     cx: number,
     badgeY: number,
     text: string,
-    subText: string | null,
+    standbyPressureText: string | null,
     isOpen: boolean,
     isAlert: boolean,
-    opStatus: CylinderOperationStatus
+    opStatus: CylinderOperationStatus,
+    alertLabel: string | null
   ) => {
     // '실측대기'처럼 3글자 이상인 문구도 잘리지 않게 캡슐 폭을 늘립니다.
     // v2.29: 대기중 실린더는 % 아래에 현재 압력 한 줄을 함께 넣도록 캡슐을 세로로 키웁니다.
-    const capW = subText ? 80 : text.length >= 3 ? 78 : text.length === 2 ? 62 : 58;
-    const capH = subText ? 40 : 26;
+    // v2.30: 순서를 바꿔 위줄 = 현재 압력(예: "50.0 Bar"), 아래줄 = {pct}% 로 표시합니다.
+    //        과충전/센서한계면 캡슐 위에 빨간 경고 태그("과충전"/"센서한계")를 겹침 없이 따로 그립니다.
+    const hasAlertTag = Boolean(alertLabel);
+    const capW = standbyPressureText
+      ? Math.max(80, Math.round(standbyPressureText.length * 9.4) + 16)
+      : text.length >= 3
+        ? 78
+        : text.length === 2
+          ? 62
+          : 58;
+    const capH = standbyPressureText ? 40 : 26;
     const capX = cx - capW / 2;
     const capY = badgeY - capH / 2;
 
     ctx.save();
     ctx.beginPath();
     ctx.roundRect(capX, capY, capW, capH, 8);
-    ctx.fillStyle = opStatus === "NORMAL" ? "rgba(4, 10, 22, 0.82)" : "rgba(10, 14, 24, 0.88)";
+    ctx.fillStyle =
+      hasAlertTag
+        ? "rgba(69, 10, 10, 0.92)"
+        : opStatus === "NORMAL"
+          ? "rgba(4, 10, 22, 0.82)"
+          : "rgba(10, 14, 24, 0.88)";
     ctx.fill();
     ctx.lineWidth = 2;
     ctx.strokeStyle =
@@ -1066,7 +1088,7 @@ function drawOverlayHud(
         ? "rgba(148, 163, 184, 0.75)"
         : opStatus === "MAINTENANCE"
           ? "rgba(192, 132, 252, 0.95)"
-          : isAlert
+          : hasAlertTag || isAlert
             ? "rgba(251, 113, 133, 0.95)"
             : isOpen
               ? "rgba(52, 211, 153, 0.9)"
@@ -1080,29 +1102,54 @@ function drawOverlayHud(
         ? "#cbd5e1"
         : opStatus === "MAINTENANCE"
           ? "#e9d5ff"
-          : isAlert
+          : hasAlertTag || isAlert
             ? "#fda4af"
             : "#ffffff";
 
-    if (subText) {
-      // 위줄: 잔량 % · 아래줄: 대기중 실린더 현재 압력
-      ctx.font = "900 17px ui-sans-serif, system-ui, 'Malgun Gothic', sans-serif";
-      ctx.fillStyle = mainFill;
-      ctx.fillText(text, cx, capY + 14);
-      ctx.font = "700 11px ui-sans-serif, system-ui, 'Malgun Gothic', sans-serif";
-      ctx.fillStyle = opStatus === "NORMAL" ? "#a5f3fc" : "#e2e8f0";
+    if (standbyPressureText) {
+      // v2.30: 위줄 = 대기중 실린더 현재 압력(선택 단위, % 단위일 땐 bar) · 아래줄 = 잔량 %
+      const topFont =
+        standbyPressureText.length >= 9 ? 14 : standbyPressureText.length >= 8 ? 15 : 16;
+      ctx.font = `900 ${topFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      ctx.fillStyle = hasAlertTag ? "#fecaca" : "#ffffff";
+      ctx.fillText(standbyPressureText, cx, capY + 14);
+      ctx.font = "800 13px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.fillStyle = hasAlertTag ? "#fca5a5" : opStatus === "NORMAL" ? "#a5f3fc" : "#e2e8f0";
+      const subText = text; // v2.30: 아래줄 = 잔량 % (기존 v2.29의 %/압력 순서를 뒤집음)
       ctx.fillText(subText, cx, capY + 30);
       ctx.restore();
-      return;
+    } else {
+      const isText = text.length > 1;
+      ctx.font = isText
+        ? `900 ${text.length >= 3 ? 14 : 16}px ui-sans-serif, system-ui, 'Malgun Gothic', sans-serif`
+        : "900 18px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.fillStyle = mainFill;
+      ctx.fillText(text, cx, capY + capH / 2 + 1);
+      ctx.restore();
     }
 
-    const isText = text.length > 1;
-    ctx.font = isText
-      ? `900 ${text.length >= 3 ? 14 : 16}px ui-sans-serif, system-ui, 'Malgun Gothic', sans-serif`
-      : "900 18px ui-monospace, SFMono-Regular, Menlo, monospace";
-    ctx.fillStyle = mainFill;
-    ctx.fillText(text, cx, capY + capH / 2 + 1);
-    ctx.restore();
+    // v2.30: 과충전(>105%)·센서한계(>=sensorMaxBar) 빨간 경고 태그 — 캡슐 바로 위에 겹치지 않게 별도 캡슐로 표시
+    if (hasAlertTag && alertLabel) {
+      const tagFont = 14;
+      ctx.save();
+      ctx.font = `900 ${tagFont}px ui-sans-serif, system-ui, 'Malgun Gothic', sans-serif`;
+      const tagW = Math.round(alertLabel.length * 13.5) + 16;
+      const tagH = 22;
+      const tagX = cx - tagW / 2;
+      const tagY = capY - tagH - 5; // 메인 캡슐과 5px 간격
+      ctx.beginPath();
+      ctx.roundRect(tagX, tagY, tagW, tagH, 6);
+      ctx.fillStyle = "rgba(220, 38, 38, 0.96)";
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = "rgba(254, 202, 202, 0.95)";
+      ctx.stroke();
+      ctx.fillStyle = "#ffffff";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(alertLabel, cx, tagY + tagH / 2 + 0.5);
+      ctx.restore();
+    }
   };
 
   const badgeY = pxY(1.35);
@@ -1122,7 +1169,8 @@ function drawOverlayHud(
     inst.aStandbyPressureText,
     inst.isAOpen,
     inst.isADanger || inst.isAFault || inst.isAEmpty,
-    inst.opA
+    inst.opA,
+    inst.aPressureAlertLabel
   );
   drawCylinderBadge(
     pxX(CYL_X),
@@ -1131,7 +1179,8 @@ function drawOverlayHud(
     inst.bStandbyPressureText,
     inst.isBOpen,
     inst.isBDanger || inst.isBFault || inst.isBEmpty,
-    inst.opB
+    inst.opB,
+    inst.bPressureAlertLabel
   );
 }
 
@@ -1228,7 +1277,8 @@ function draw2DFallback(
     ctx.strokeStyle = "#10b981";
     ctx.stroke();
 
-    const needlePct = active ? pct : 0;
+    // v2.30: 숫자 %는 100%를 넘을 수 있지만 게이지 바늘은 0~100%로 클램프합니다.
+    const needlePct = active ? clampPercent(pct) : 0;
     const angle = (-125 + (needlePct / 100) * 250) * (Math.PI / 180);
     ctx.beginPath();
     ctx.moveTo(gx, gaugeY);
@@ -1320,7 +1370,8 @@ function draw2DFallback(
               : "rgba(148,163,184,0.45)";
     ctx.stroke();
 
-    const h = Math.max(8, (pct / 100) * (bottomPx - topPx - 6));
+    // v2.30: 잔량 게이지(수위)는 0~100%로 클램프해 과충전(105% 등)에도 넘치지 않게 합니다.
+    const h = Math.max(8, (clampPercent(pct) / 100) * (bottomPx - topPx - 6));
     ctx.beginPath();
     ctx.roundRect(cx - w / 2 + 5, bottomPx - 3 - h, w - 10, h, 5);
     ctx.fillStyle = col;
@@ -1765,8 +1816,8 @@ function renderTick() {
 
       // 압력 게이지 바늘 회전 (0% = +125deg, 100% = -125deg)
       //  · 두 모드 공통: 공급중(밸브 OPEN) 실린더의 압력만 지시, 미공급(점검중·미사용·미연결·실측대기·차단)은 0 위치
-      const aPctForNeedle = aSupply ? Math.max(0, Math.min(100, inst.pctA)) : 0;
-      const bPctForNeedle = bSupply ? Math.max(0, Math.min(100, inst.pctB)) : 0;
+      const aPctForNeedle = aSupply ? clampPercent(inst.pctA) : 0;
+      const bPctForNeedle = bSupply ? clampPercent(inst.pctB) : 0;
       const radA = ((125 - (aPctForNeedle / 100) * 250) * Math.PI) / 180;
       const radB = ((125 - (bPctForNeedle / 100) * 250) * Math.PI) / 180;
       needleAPivot.rotation.z = radA;
@@ -1978,6 +2029,20 @@ export default function ThreeBankAssemblyCanvas({
     unavailable: bUnavailable,
   });
 
+  // v2.30: 배지 배치(대기중: 위줄 현재 압력·아래줄 %, 그 외 한 줄) + 과충전/센서한계 빨간 경고 태그
+  const aBadgeDisplayText =
+    opA === "UNUSED" ? "미사용" : opA === "MAINTENANCE" ? "점검" : aUnavailable ? "실측대기" : `${pctA}%`;
+  const bBadgeDisplayText =
+    opB === "UNUSED" ? "미사용" : opB === "MAINTENANCE" ? "점검" : bUnavailable ? "실측대기" : `${pctB}%`;
+  const aBadgeLayout = getCylinderBadgeLayout(chA, depletionAlarmMode, unit, aBadgeDisplayText, {
+    unavailable: aUnavailable,
+  });
+  const bBadgeLayout = getCylinderBadgeLayout(chB, depletionAlarmMode, unit, bBadgeDisplayText, {
+    unavailable: bUnavailable,
+  });
+  const aPressureAlertLabel = aBadgeLayout.alertLabel;
+  const bPressureAlertLabel = bBadgeLayout.alertLabel;
+
   // 교체필요(소진) 표시 — 단독은 밸브와 무관하게 압력 임계 이하이면 표시
   const isAEmpty = aTone === "REPLACE";
   const isBEmpty = bTone === "REPLACE";
@@ -2005,6 +2070,8 @@ export default function ThreeBankAssemblyCanvas({
     standalone,
     aStandbyPressureText,
     bStandbyPressureText,
+    aPressureAlertLabel,
+    bPressureAlertLabel,
   });
   latestPayloadRef.current = {
     gasColor,
@@ -2029,6 +2096,8 @@ export default function ThreeBankAssemblyCanvas({
     standalone,
     aStandbyPressureText,
     bStandbyPressureText,
+    aPressureAlertLabel,
+    bPressureAlertLabel,
   };
 
   // 1) 마운트/언마운트 전용 — 실제 메뉴 이탈/복귀 시에만 등록·해제하여 데이터 갱신 중 폴백 백오프 오동작 방지
@@ -2087,6 +2156,8 @@ export default function ThreeBankAssemblyCanvas({
     standalone,
     aStandbyPressureText,
     bStandbyPressureText,
+    aPressureAlertLabel,
+    bPressureAlertLabel,
   ]);
 
   return (

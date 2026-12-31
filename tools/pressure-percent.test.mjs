@@ -52,8 +52,13 @@ try {
   );
 
   const require = createRequire(import.meta.url);
-  const { formatChannelPressure, formatPressureByUnit, getPressurePercent, getGasPhysicsMeta } =
-    require(path.join(outDir, "types.js"));
+  const {
+    formatChannelPressure,
+    formatPressureByUnit,
+    getPressurePercent,
+    getPressureGraphicPercent,
+    getGasPhysicsMeta,
+  } = require(path.join(outDir, "types.js"));
 
   const ch = (over = {}) => ({
     pressureBar: 22.1,
@@ -117,9 +122,11 @@ try {
     assert.strictEqual(getPressurePercent(75, Number.NaN), 50);
     assert.strictEqual(formatPressureByUnit(75, 3, 0), "50");
   });
-  check("최대압력 초과 압력 → 100% 상한", () => {
-    assert.strictEqual(getPressurePercent(200, 130), 100);
-    assert.strictEqual(formatChannelPressure(ch({ pressureBar: 200, maxBar: 130 }), 3), "100");
+  // v2.30: 숫자 %의 100% 상한을 해제(과충전 압력이면 100% 초과 표시), 그래픽 전용 퍼센트는 0~100%로 클램프
+  check("최대압력 초과 압력 → 100% 상한 해제(200/130 = 154%) · 그래픽 클램프는 100", () => {
+    assert.strictEqual(getPressurePercent(200, 130), 154);
+    assert.strictEqual(formatChannelPressure(ch({ pressureBar: 200, maxBar: 130 }), 3), "154");
+    assert.strictEqual(getPressureGraphicPercent(200, 130), 100);
   });
   check("실측 미수신 → '--.-' (숫자 아님)", () => {
     assert.strictEqual(formatChannelPressure(ch({ pressureUnavailable: true }), 3), "--.-");

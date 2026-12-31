@@ -160,6 +160,8 @@ export const INITIAL_CHANNELS: ChannelData[] = Array.from({ length: 22 }, (_, id
   const isAcetylene = bankIdx === 9; // 10번 뱅크: C2H2(N5) 아세틸렌 용해가스 (만충 25.0 bar, 교체 5.0 bar)
 
   const maxBar = isAcetylene ? 25.0 : 150.0;
+  // v2.30: 뱅크별 압력센서 측정 상한 — 상부 1~5번 160.0 bar / 하부 6~11번 206.7 bar
+  const sensorMaxBar = bankIdx >= 0 && bankIdx <= 4 ? 160.0 : 206.7;
   const warnBar = isAcetylene ? 8.0 : 35.0;
   const dangerBar = isAcetylene ? 5.0 : 7.0;
 
@@ -194,6 +196,7 @@ export const INITIAL_CHANNELS: ChannelData[] = Array.from({ length: 22 }, (_, id
     gasCode: gas.code,
     color: gas.color,
     maxBar,
+    sensorMaxBar,
     warnBar,
     dangerBar,
     calibrationOffset: 0.0,

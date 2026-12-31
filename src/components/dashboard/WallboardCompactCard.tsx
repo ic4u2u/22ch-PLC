@@ -18,6 +18,7 @@ import {
   formatChannelCode,
   formatChannelPressure,
   formatPressureByUnit,
+  clampPercent,
   getBankFacilityMeta,
   getCylinderDisplayState,
   getCylinderOperationStatus,
@@ -263,8 +264,9 @@ export function OneScreenCylinderCard({
     chA.status === "SENSOR_FAULT" || chB.status === "SENSOR_FAULT";
   const hasWarn = chA.status === "WARN" || chB.status === "WARN";
 
-  const angleA = -120 + (visA.pct / 100) * 240;
-  const angleB = -120 + (visB.pct / 100) * 240;
+  // v2.30: 숫자 %는 100% 초과 표시하되 게이지 바늘 각도는 0~100%로 클램프
+  const angleA = -120 + (clampPercent(visA.pct) / 100) * 240;
+  const angleB = -120 + (clampPercent(visB.pct) / 100) * 240;
 
   return (
     <div
@@ -724,7 +726,7 @@ export function MasterAlarmCard({
                     <div
                       className="absolute bottom-0 left-0 right-0 transition-all duration-300"
                       style={{
-                        height: `${item.vis.pct}%`,
+                        height: `${clampPercent(item.vis.pct)}%`,
                         background: `linear-gradient(180deg, ${item.vis.top}, ${item.vis.bottom})`,
                       }}
                     />
@@ -826,7 +828,7 @@ export function MasterAlarmCard({
             <div className="relative h-5 w-full overflow-hidden rounded-lg bg-slate-800">
               <div
                 className="h-full bg-gradient-to-r from-sky-500 to-cyan-400 transition-all duration-300"
-                style={{ width: `${preferredPct}%` }}
+                style={{ width: `${clampPercent(preferredPct)}%` }}
               />
               <span className="absolute inset-0 flex items-center justify-center font-mono text-xs font-black text-amber-300 drop-shadow whitespace-nowrap">
                 실잔량 {preferredPct}%

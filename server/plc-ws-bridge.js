@@ -288,6 +288,13 @@ function enrichChannelsWithPlcMeta(channels) {
     const meta = getPlcMetaByUiChannel(idx);
     return {
       ...ch,
+      // v2.30: 뱅크별 압력센서 상한(sensorMaxBar) — PLC 어드레스 맵(1~5번 160.0 / 6~11번 206.7)을 화면·서버 공통 기준으로 전달
+      sensorMaxBar:
+        meta && Number(meta.sensorMaxBar) > 0
+          ? Number(meta.sensorMaxBar)
+          : Number(ch.sensorMaxBar) > 0
+          ? Number(ch.sensorMaxBar)
+          : undefined,
       isExternalCabinet: meta ? Boolean(meta.isExternalCabinet) : false,
       plcEmptyAlarm: Boolean(runtimeState.emptyAlarms[idx]),
       supplySwitchOn:

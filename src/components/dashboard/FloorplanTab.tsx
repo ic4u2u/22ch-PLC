@@ -17,6 +17,7 @@ import {
   formatChannelCode,
   formatChannelPressure,
   formatPressureByUnit,
+  clampPercent,
   getPressurePercent,
   getUnitLabel,
 } from "./types";
@@ -217,7 +218,7 @@ export default function FloorplanTab({
                   ? "bg-gradient-to-r from-emerald-400 to-cyan-300 animate-pulse"
                   : "bg-slate-600"
               }`}
-              style={{ width: `${pct}%` }}
+              style={{ width: `${clampPercent(pct)}%` }}
             />
           </div>
         </div>

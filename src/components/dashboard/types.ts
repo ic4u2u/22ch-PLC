@@ -54,10 +54,10 @@ export function getOperationStatusOptionLabel(status: CylinderOperationStatus): 
 
 // 상용 버전 정식 출시 전까지 화면 상단에 표시할 최신 버전 및 업데이트 일시 스탬프
 // SSR과 클라이언트 번들 간 텍스트 불일치(React #418)를 막기 위해 고정 상수로 관리합니다.
-const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-31 08:50";
+const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-31 10:10";
 
 export const APP_UPDATE_STAMP =
-  `v2.29 · 업데이트: ${BUILD_DATE_STAMP} (단독 모드 11뱅크 전체 시작뱅크·우클릭 적용·대기 실린더 현재 압력 표시)`;
+  `v2.30 · 업데이트: ${BUILD_DATE_STAMP} (대기 실린더 배지 압력 위·% 아래 순서 변경 · 100% 초과 숫자% 표시 · 과충전/센서한계 경고)`;
 
 export type FacilityZone = "CABINET" | "AUTO_CHANGE";
 
@@ -97,6 +97,8 @@ export interface ChannelData {
   gasCode: string;
   color: string;
   maxBar: number;
+  /** 뱅크별 압력센서 측정 상한(bar) — 상부 1~5번 뱅크 160.0 / 하부 6~11번 뱅크 206.7 (v2.30) */
+  sensorMaxBar?: number;
   warnBar: number;
   dangerBar: number;
   calibrationOffset: number;
@@ -574,15 +576,29 @@ export function getBankFacilityMeta(bankNumber: number) {
 
 /**
  * 압력 백분율(%) — 상단 '공급압력'과 실린더 잔량 표시가 함께 쓰는 단일 기준
- *  · 단순 압력비: (현재압력 / 최대압력) × 100, 0~100 정수
- *  · 최대압력이 0/음수/NaN이면 기존과 같이 150bar 기준으로 계산하고,
- *    음수 압력(단선·미연결 raw)은 0%로 눌러 표시합니다.
- *  · 실린더 그래픽·게이지 바늘·% 배지도 모두 이 함수를 써야 상단 공급압력 %와 일치합니다.
+ *  · 단순 압력비: (현재압력 / 최대압력) × 100 (정수)
+ *  · v2.30: 숫자 %의 100% 상한을 해제합니다 — 과충전 압력은 100%를 넘겨 표시합니다.
+ *      예) 157.5/150 → 105, 160/150 → 107, 165/150 → 110
+ *  · 음수 압력(단선·미연결 raw)은 0%로 눌러 표시하고, 최대압력이 0/음수/NaN이면 150bar 기준으로 계산합니다.
+ *  · 3D 실린더 수위·2D 폴백 수위·게이지 바늘·진행 바 등 그래픽 영역은 반드시 clampPercent()(0~100)를
+ *    거쳐야 화면이 넘치지 않습니다. (getPressureGraphicPercent 참고)
  */
 export function getPressurePercent(pressureBar: number, maxBar = 150.0): number {
   const safeBar = Math.max(0, Number(pressureBar || 0));
   const safeMax = Number(maxBar) > 0 ? Number(maxBar) : 150.0;
-  return Math.round(Math.max(0, Math.min(100, (safeBar / safeMax) * 100)));
+  return Math.round(Math.max(0, (safeBar / safeMax) * 100));
+}
+
+/** 그래픽(수위·바늘·진행 바) 전용 0~100% 클램프 — 숫자 %는 100%를 넘을 수 있지만 그래픽은 넘치면 안 됩니다 (v2.30) */
+export function clampPercent(pct: number): number {
+  const n = Number(pct);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(100, n));
+}
+
+/** 그래픽 전용 압력 백분율 (0~100로 클램프) — 3D/2D 실린더 수위·게이지 바늘·진행 바에 사용 */
+export function getPressureGraphicPercent(pressureBar: number, maxBar = 150.0): number {
+  return clampPercent(getPressurePercent(pressureBar, maxBar));
 }
 
 /**
@@ -622,9 +638,10 @@ export function formatChannelPressure(
 }
 
 /**
- * 대기중(예비) 실린더의 % 캡슐 배지 아래에 표시할 현재 압력 문구 (v2.29)
+ * 대기중(예비) 실린더 캡슐 배지의 윗줄에 표시할 현재 압력 문구 (v2.29 추가 · v2.30 위줄로 이동)
  *  · 대기중(label "대기중") 실린더만 해당 — 공급중·점검중·사용안함·센서고장·실측대기·미연결·교체필요는 null
  *  · 단위 토글(PSI/Bar/MPa/%)을 그대로 따르되, % 단위일 때는 %가 두 번 겹치지 않도록 bar로 표시합니다.
+ *  · v2.30 배지 순서: 위줄 = 이 압력 문구, 아래줄 = "{pct}%" (getCylinderBadgeLayout 참고)
  */
 export function getStandbyPressureBadgeText(
   ch: Pick<
@@ -653,6 +670,184 @@ export function getStandbyPressureBadgeText(
   const bar = Number(ch.pressureBar || 0);
   if (unit === 3) return `${bar.toFixed(1)} Bar`;
   return `${formatPressureByUnit(bar, unit, ch.maxBar)} ${getUnitLabel(unit)}`;
+}
+
+/** 과충전 판정 배율 — 충전 기준압력(maxBar)의 105% 초과 (v2.30) */
+export const OVERCHARGE_RATIO = 1.05;
+/** 상부 1~5번 뱅크(N2/HE/AR/O2) 압력센서 측정 상한(bar) — 과충전 기준 157.5 bar와 여유 2.5 bar뿐 */
+export const SENSOR_MAX_BAR_TOP_BANKS = 160.0;
+/** 하부 6~11번 뱅크(외부 캐비닛 5개 + H2 저장소) 압력센서 측정 상한(bar) */
+export const SENSOR_MAX_BAR_BOTTOM_BANKS = 206.7;
+
+/** 뱅크 번호(1~11)별 기본 압력센서 상한(bar) — 1~5번 160.0 / 6~11번 206.7 */
+export function getSensorMaxBarByBankNumber(bankNumber: number): number {
+  const n = Number(bankNumber);
+  return n >= 1 && n <= 5 ? SENSOR_MAX_BAR_TOP_BANKS : SENSOR_MAX_BAR_BOTTOM_BANKS;
+}
+
+/** 채널의 뱅크 번호(1~11) 추정 — bankId("BANK-07") 우선, 없으면 채널 id(1~22)로 계산 */
+export function getChannelBankNumber(ch: { bankId?: string; id?: number }): number {
+  const fromBankId = Number(String(ch.bankId || "").replace(/\D/g, ""));
+  if (Number.isFinite(fromBankId) && fromBankId >= 1 && fromBankId <= 11) return fromBankId;
+  const id = Number(ch.id);
+  if (Number.isFinite(id) && id >= 1) return Math.min(11, Math.floor((id - 1) / 2) + 1);
+  return 0;
+}
+
+/** 채널의 압력센서 상한(bar) — 채널에 저장된 sensorMaxBar 우선, 없으면 뱅크 번호 기본값(1~5번 160.0 / 6~11번 206.7) */
+export function getChannelSensorMaxBar(
+  ch: Pick<ChannelData, "sensorMaxBar" | "bankId" | "id">
+): number {
+  const explicit = Number(ch.sensorMaxBar);
+  if (Number.isFinite(explicit) && explicit > 0) return explicit;
+  const bankNumber = getChannelBankNumber(ch);
+  if (bankNumber >= 1) return getSensorMaxBarByBankNumber(bankNumber);
+  return SENSOR_MAX_BAR_BOTTOM_BANKS;
+}
+
+/** 과충전 기준 압력(bar) — maxBar × 1.05 (소수 둘째 자리 반올림: 150 → 157.5, 25 → 26.25) */
+export function getOverchargeThresholdBar(maxBar = 150.0): number {
+  const safeMax = Number(maxBar) > 0 ? Number(maxBar) : 150.0;
+  return Number((safeMax * OVERCHARGE_RATIO).toFixed(2));
+}
+
+export type PressureAlertKind = "OVERCHARGE" | "SENSOR_LIMIT";
+
+export interface CylinderPressureAlert {
+  /** 가장 심각한 위험 종류 (센서한계 > 과충전) */
+  kind: PressureAlertKind | null;
+  /** 빨간 경고 태그 문구 — "과충전" | "센서한계" | null */
+  label: "과충전" | "센서한계" | null;
+  overcharge: boolean;
+  sensorLimit: boolean;
+  overchargeThresholdBar: number;
+  sensorMaxBar: number;
+}
+
+/**
+ * 과충전·센서 한계 위험 판정 (v2.30)
+ *  · 과충전: 현재 압력 > maxBar × 1.05 (150 bar → 157.5 bar 초과, 아세틸렌 25 bar → 26.25 bar 초과)
+ *  · 센서 한계: 현재 압력 >= sensorMaxBar (상부 1~5번 160.0 bar · 하부 6~11번 206.7 bar)
+ *    ※ 상부 1~5번 뱅크는 과충전 기준 157.5 bar와 센서 상한 160.0 bar의 여유가 2.5 bar뿐입니다.
+ *  · 미연결(isUnwiredSensor)·실측불가(pressureUnavailable·options.unavailable)·센서고장(SENSOR_FAULT)·
+ *    점검중·사용안함 실린더는 오탐 방지를 위해 판정하지 않습니다 (서버 smart-ai-engine의 판정 규칙과 동일).
+ */
+export function getCylinderPressureAlert(
+  ch: Pick<
+    ChannelData,
+    | "valveState"
+    | "status"
+    | "pressureBar"
+    | "maxBar"
+    | "dangerBar"
+    | "warnBar"
+    | "plcEmptyAlarm"
+    | "operationStatus"
+    | "isExternalCabinet"
+    | "pressureUnavailable"
+    | "isUnwiredSensor"
+    | "sensorMaxBar"
+    | "bankId"
+    | "id"
+  >,
+  _mode: DepletionAlarmMode = "STANDALONE",
+  options: { unavailable?: boolean } = {}
+): CylinderPressureAlert {
+  const overchargeThresholdBar = getOverchargeThresholdBar(ch.maxBar);
+  const sensorMaxBar = getChannelSensorMaxBar(ch);
+  const inactive: CylinderPressureAlert = {
+    kind: null,
+    label: null,
+    overcharge: false,
+    sensorLimit: false,
+    overchargeThresholdBar,
+    sensorMaxBar,
+  };
+  const unavailable = Boolean(options.unavailable || ch.pressureUnavailable);
+  if (unavailable) return inactive;
+  if (ch.isUnwiredSensor) return inactive;
+  if (ch.status === "SENSOR_FAULT") return inactive;
+  if (ch.operationStatus === "MAINTENANCE" || ch.operationStatus === "UNUSED") return inactive;
+  const bar = Number(ch.pressureBar || 0);
+  const overcharge = bar > overchargeThresholdBar;
+  const sensorLimit = bar >= sensorMaxBar;
+  const kind: PressureAlertKind | null = sensorLimit
+    ? "SENSOR_LIMIT"
+    : overcharge
+    ? "OVERCHARGE"
+    : null;
+  return {
+    kind,
+    label: kind === "SENSOR_LIMIT" ? "센서한계" : kind === "OVERCHARGE" ? "과충전" : null,
+    overcharge,
+    sensorLimit,
+    overchargeThresholdBar,
+    sensorMaxBar,
+  };
+}
+
+export interface CylinderBadgeLayout {
+  /** 잔량 % 숫자 (100% 상한 없음 — 과충전이면 105% 등) */
+  pct: number;
+  /** 대기중 실린더일 때 윗줄에 올 현재 압력 문구 (아니면 null) */
+  standbyPressureText: string | null;
+  /** 캡슐 배지 윗줄(주 텍스트) */
+  topText: string;
+  /** 캡슐 배지 아래줄(보조 텍스트) — 대기중일 때만 "{pct}%", 그 외 null */
+  bottomText: string | null;
+  /** 빨간 경고 태그 문구 ("과충전" | "센서한계" | null) */
+  alertLabel: "과충전" | "센서한계" | null;
+  alertKind: PressureAlertKind | null;
+  overcharge: boolean;
+  sensorLimit: boolean;
+}
+
+/**
+ * 실린더 캡슐 배지 배치 (v2.30)
+ *  · 대기중(예비) 실린더: 위줄 = 현재 압력(선택 단위, % 단위일 땐 bar) · 아래줄 = "{pct}%"
+ *  · 그 외(공급중·점검중·미사용·실측대기 등): 기존처럼 한 줄(displayText) 유지
+ *  · 과충전(>105%)·센서 한계(>=sensorMaxBar)면 alertLabel("과충전"/"센서한계")을 빨간 태그로 함께 표시합니다.
+ */
+export function getCylinderBadgeLayout(
+  ch: Pick<
+    ChannelData,
+    | "valveState"
+    | "status"
+    | "pressureBar"
+    | "maxBar"
+    | "dangerBar"
+    | "warnBar"
+    | "plcEmptyAlarm"
+    | "operationStatus"
+    | "isExternalCabinet"
+    | "pressureUnavailable"
+    | "isUnwiredSensor"
+    | "sensorMaxBar"
+    | "bankId"
+    | "id"
+  >,
+  mode: DepletionAlarmMode,
+  unit: PressureUnit,
+  displayText: string,
+  options: { unavailable?: boolean } = {}
+): CylinderBadgeLayout {
+  const pct = options.unavailable || ch.pressureUnavailable || ch.isUnwiredSensor
+    ? 0
+    : getPressurePercent(ch.pressureBar, ch.maxBar);
+  const standbyPressureText = getStandbyPressureBadgeText(ch, mode, unit, options);
+  const alert = getCylinderPressureAlert(ch, mode, options);
+  const topText = standbyPressureText ?? displayText;
+  const bottomText = standbyPressureText ? displayText : null;
+  return {
+    pct,
+    standbyPressureText,
+    topText,
+    bottomText,
+    alertLabel: alert.label,
+    alertKind: alert.kind,
+    overcharge: alert.overcharge,
+    sensorLimit: alert.sensorLimit,
+  };
 }
 
 export function getUnitLabel(unit: PressureUnit): string {

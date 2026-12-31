@@ -15,6 +15,7 @@ import {
   formatChannelCode,
   formatChannelPressure,
   formatPressureByUnit,
+  clampPercent,
   getBankFacilityMeta,
   getCylinderDisplayState,
   getCylinderOperationStatus,
@@ -69,8 +70,9 @@ export default function CylinderPairCard({
     chB.pressureUnavailable || chB.isUnwiredSensor ? 0 : getPressurePercent(chB.pressureBar, chB.maxBar);
 
   // 아날로그 게이지 바늘 각도 (-120도 ~ +120도)
-  const angleA = -120 + (pctA / 100) * 240;
-  const angleB = -120 + (pctB / 100) * 240;
+  // v2.30: 숫자 %는 100%를 넘겨 표시하지만, 바늘은 0~100%로 클램프해 다이얼 밖으로 넘치지 않게 합니다.
+  const angleA = -120 + (clampPercent(pctA) / 100) * 240;
+  const angleB = -120 + (clampPercent(pctB) / 100) * 240;
 
   // 상태별 실린더 액체 색상 결정 (중복 단어 없이 4글자 핵심 상태 배지로 정돈)
   const getCylinderColors = (ch: ChannelData) => {

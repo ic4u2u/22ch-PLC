@@ -7,6 +7,11 @@
  *   -> 압력(D100~D111), 소진경보(M0000~M001F), 밸브(P160~P16B, ON:열림/OFF:닫힘), 가스공급스위치(M0002~M0020, ON:공급/OFF:차단)
  * - 외부캐비넷 감시전용 5개 (6~10번): CH4(N5), CH4(N35), H2(N5), MIX(AR+H2), C2H2(N5)
  *   -> 압력(D112~D121), 소진경보(M0024~M003D) (밸브/공급스위치 없음)
+ *
+ * - 뱅크별 압력센서 측정 상한 sensorMaxBar (v2.30):
+ *     1~5번 뱅크(상부) 160.0 bar / 6~11번 뱅크(하부 외부 캐비닛 5개 + H2 저장소) 206.7 bar
+ *     → 충전 기준압력 maxBar(150 bar · 아세틸렌 25 bar)와 별도로 저장합니다.
+ *     ※ 1~5번 뱅크는 과충전 기준(150 bar × 1.05 = 157.5 bar)과 센서 상한(160.0 bar)의 여유가 2.5 bar뿐입니다.
  */
 
 // PLC D100~D121 기준 11개 뱅크 물리 정의 (순서 고정: 0~10)
@@ -15,6 +20,7 @@ const PLC_BANK_MAP = [
   {
     gasCode: "N2(N5)",
     uiBankNumber: 1, // 화면 1번 뱅크 (질소 N5)
+    sensorMaxBar: 160.0, // 상부 1~5번 뱅크 센서 상한(과충전 157.5 bar와 여유 2.5 bar)
     isExternalCabinet: false,
     dAddrA: 100,
     dAddrB: 101,
@@ -28,6 +34,7 @@ const PLC_BANK_MAP = [
   {
     gasCode: "N2(N35)",
     uiBankNumber: 2, // 화면 2번 뱅크 (질소 N35)
+    sensorMaxBar: 160.0, // 상부 1~5번 뱅크 센서 상한(과충전 157.5 bar와 여유 2.5 bar)
     isExternalCabinet: false,
     dAddrA: 102,
     dAddrB: 103,
@@ -41,6 +48,7 @@ const PLC_BANK_MAP = [
   {
     gasCode: "HE(N5)",
     uiBankNumber: 3, // 화면 3번 뱅크 (헬륨 N5)
+    sensorMaxBar: 160.0, // 상부 1~5번 뱅크 센서 상한(과충전 157.5 bar와 여유 2.5 bar)
     isExternalCabinet: false,
     dAddrA: 104,
     dAddrB: 105,
@@ -54,6 +62,7 @@ const PLC_BANK_MAP = [
   {
     gasCode: "AR(N5)",
     uiBankNumber: 4, // 화면 4번 뱅크 (아르곤 N5)
+    sensorMaxBar: 160.0, // 상부 1~5번 뱅크 센서 상한(과충전 157.5 bar와 여유 2.5 bar)
     isExternalCabinet: false,
     dAddrA: 106,
     dAddrB: 107,
@@ -67,6 +76,7 @@ const PLC_BANK_MAP = [
   {
     gasCode: "O2(N5)",
     uiBankNumber: 5, // 화면 5번 뱅크 (산소 N5)
+    sensorMaxBar: 160.0, // 상부 1~5번 뱅크 센서 상한(과충전 157.5 bar와 여유 2.5 bar)
     isExternalCabinet: false,
     dAddrA: 108,
     dAddrB: 109,
@@ -80,6 +90,7 @@ const PLC_BANK_MAP = [
   {
     gasCode: "H2(저장소)",
     uiBankNumber: 11, // 화면 11번 뱅크 (수소 저장소)
+    sensorMaxBar: 206.7, // 하부 6~11번 뱅크 센서 상한
     isExternalCabinet: false,
     dAddrA: 110,
     dAddrB: 111,
@@ -94,6 +105,7 @@ const PLC_BANK_MAP = [
   {
     gasCode: "CH4(N5)",
     uiBankNumber: 6, // 화면 6번 뱅크 (메탄 N5)
+    sensorMaxBar: 206.7, // 하부 6~11번 뱅크 센서 상한
     isExternalCabinet: true,
     dAddrA: 112,
     dAddrB: 113,
@@ -107,6 +119,7 @@ const PLC_BANK_MAP = [
   {
     gasCode: "CH4(N35)",
     uiBankNumber: 7, // 화면 7번 뱅크 (메탄 N35)
+    sensorMaxBar: 206.7, // 하부 6~11번 뱅크 센서 상한
     isExternalCabinet: true,
     dAddrA: 114,
     dAddrB: 115,
@@ -120,6 +133,7 @@ const PLC_BANK_MAP = [
   {
     gasCode: "H2(N5)",
     uiBankNumber: 8, // 화면 8번 뱅크 (수소 N5)
+    sensorMaxBar: 206.7, // 하부 6~11번 뱅크 센서 상한
     isExternalCabinet: true,
     dAddrA: 116,
     dAddrB: 117,
@@ -133,6 +147,7 @@ const PLC_BANK_MAP = [
   {
     gasCode: "MIX(AR+H2)",
     uiBankNumber: 9, // 화면 9번 뱅크 (혼합가스 Ar+H2)
+    sensorMaxBar: 206.7, // 하부 6~11번 뱅크 센서 상한
     isExternalCabinet: true,
     dAddrA: 118,
     dAddrB: 119,
@@ -146,6 +161,7 @@ const PLC_BANK_MAP = [
   {
     gasCode: "C2H2(N5)",
     uiBankNumber: 10, // 화면 10번 뱅크 (아세틸렌 N5)
+    sensorMaxBar: 206.7, // 하부 6~11번 뱅크 센서 상한
     isExternalCabinet: true,
     dAddrA: 120,
     dAddrB: 121,
@@ -172,6 +188,7 @@ for (const bank of PLC_BANK_MAP) {
     uiBankNumber: bank.uiBankNumber,
     side: "A",
     gasCode: bank.gasCode,
+    sensorMaxBar: bank.sensorMaxBar,
     isExternalCabinet: bank.isExternalCabinet,
     dAddr: bank.dAddrA,
     dOffset: bank.dAddrA - 100,
@@ -185,6 +202,7 @@ for (const bank of PLC_BANK_MAP) {
     uiBankNumber: bank.uiBankNumber,
     side: "B",
     gasCode: bank.gasCode,
+    sensorMaxBar: bank.sensorMaxBar,
     isExternalCabinet: bank.isExternalCabinet,
     dAddr: bank.dAddrB,
     dOffset: bank.dAddrB - 100,
@@ -251,6 +269,15 @@ function getPlcBankMetaByUiBank(uiBankNumber1to11) {
   return UI_BANK_MAP.get(Number(uiBankNumber1to11)) || null;
 }
 
+// 뱅크별 압력센서 측정 상한 기본값 (v2.30)
+const SENSOR_MAX_BAR_TOP_BANKS = 160.0; // 상부 1~5번 뱅크 (N2/HE/AR/O2)
+const SENSOR_MAX_BAR_BOTTOM_BANKS = 206.7; // 하부 6~11번 뱅크 (외부 캐비닛 5개 + H2 저장소)
+
+function getDefaultSensorMaxBarByBankNumber(uiBankNumber1to11) {
+  const n = Number(uiBankNumber1to11);
+  return n >= 1 && n <= 5 ? SENSOR_MAX_BAR_TOP_BANKS : SENSOR_MAX_BAR_BOTTOM_BANKS;
+}
+
 module.exports = {
   PLC_BANK_MAP,
   UI_CHANNEL_MAP,
@@ -258,4 +285,7 @@ module.exports = {
   mapPlcBitsToUiStates,
   getPlcMetaByUiChannel,
   getPlcBankMetaByUiBank,
+  SENSOR_MAX_BAR_TOP_BANKS,
+  SENSOR_MAX_BAR_BOTTOM_BANKS,
+  getDefaultSensorMaxBarByBankNumber,
 };

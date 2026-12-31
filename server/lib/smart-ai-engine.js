@@ -8,6 +8,7 @@
  */
 
 const { db, logAudit, setSetting, CHANNEL_COUNT } = require("./db");
+const { getPlcBankMetaByUiBank } = require("./plc-address-map");
 
 // 채널별 이전 폴링 상태 저장 (0.5초 주기 비교용, 22채널)
 const prevChannelState = Array.from({ length: CHANNEL_COUNT }, () => ({
@@ -34,6 +35,34 @@ const CABINET_DROP_TRIGGER_BAR = 0.2; // 공급이 아닌 쪽(또는 찾는 중 
 const CABINET_STABLE_DELTA_BAR = 0.05; // 공급 측 압력이 '멈췄다'로 보는 직전 틱 대비 변화폭 상한 (±0.1 bar 센서 노이즈 흡수)
 const CABINET_DEBOUNCE_TICKS = 3; // 2~3틱(1초 폴링 기준 2~3초) 연속 확인해야 확정 — 단일 틱 노이즈 오절체 방지
 const CABINET_START_MODES = ["A", "B", "AUTO_FIND"];
+
+// v2.30: 과충전·센서 한계 위험 판정/이벤트 기록 상태
+//  · 과충전: 충전 기준압력(maxBar, % 분모)의 105% 초과 (150 bar → 157.5 bar 초과, 아세틸렌 25 bar → 26.25 bar 초과)
+//  · 센서 한계: 뱅크별 압력센서 상한 sensorMaxBar 이상 도달 (상부 1~5번 160.0 bar · 하부 6~11번 206.7 bar)
+//    ※ 상부 1~5번 뱅크(센서 상한 160.0 bar)는 과충전 기준 157.5 bar와 여유가 2.5 bar뿐입니다.
+const OVERCHARGE_RATIO = 1.05;
+// 채널별 직전 틱 위험 상태 (edge-triggered — 위험 상태에 새로 진입할 때만 1회 기록, 정상 복귀 시 삭제/리셋)
+const pressureAlertState = {};
+
+/** 과충전·센서 한계 상태 추적 초기화 (채널 지정 없으면 전체) */
+function resetPressureAlertTracking(channelId) {
+  if (channelId === undefined) {
+    Object.keys(pressureAlertState).forEach((k) => delete pressureAlertState[k]);
+    return;
+  }
+  delete pressureAlertState[channelId];
+}
+
+/** 과충전 기준 압력(bar) — maxBar의 105% (소수 둘째 자리 반올림: 150→157.5, 25→26.25) */
+function getOverchargeThresholdBar(maxBar) {
+  const safeMax = Number(maxBar) > 0 ? Number(maxBar) : 150.0;
+  return Number((safeMax * OVERCHARGE_RATIO).toFixed(2));
+}
+
+/** 채널 0-based 인덱스(0~21) → 화면 뱅크 번호(1~11) */
+function getUiBankNumberByChannelIndex(idx) {
+  return Math.floor(idx / 2) + 1;
+}
 
 /** 뱅크에 저장된 시작 뱅크 값(없으면 구 버전 DB 호환: 현재 공급 측 activeSide) */
 function resolveCabinetStartMode(bank) {
@@ -95,6 +124,17 @@ function evaluateChannels(rawRegisters, valveRegisters, channelConfigs, options 
     const offset = Number(cfg.calibrationOffset || 0);
     const calibratedBar = Number((rawBar + offset).toFixed(1));
     const maxBar = Number(cfg.maxBar || 150.0);
+    // v2.30: 뱅크별 압력센서 측정 상한 — 하드웨어 매핑(plc-address-map) 우선, 없으면 설정값
+    const bankMeta = getPlcBankMetaByUiBank(getUiBankNumberByChannelIndex(idx));
+    const sensorMaxBar =
+      bankMeta && Number(bankMeta.sensorMaxBar) > 0
+        ? Number(bankMeta.sensorMaxBar)
+        : Number(cfg.sensorMaxBar) > 0
+        ? Number(cfg.sensorMaxBar)
+        : getUiBankNumberByChannelIndex(idx) <= 5
+        ? 160.0
+        : 206.7;
+    const overchargeThresholdBar = getOverchargeThresholdBar(maxBar);
     const plcEmptyAlarm = Boolean(emptyAlarms[idx]);
     const supplySwitch = supplySwitches[idx] === undefined ? true : Boolean(supplySwitches[idx]);
 
@@ -222,8 +262,29 @@ function evaluateChannels(rawRegisters, valveRegisters, channelConfigs, options 
 
     const cleanPressure = Math.max(0, calibratedBar);
 
+    // v2.30: 과충전(>105%) · 센서 한계(>=sensorMaxBar) 위험 판정
+    //  · 미연결(음수 raw), 센서고장, 점검중·사용안함 실린더는 오탐 방지를 위해 판정에서 제외합니다.
+    const opStatusRaw =
+      cfg.operationStatus === "MAINTENANCE" || cfg.operationStatus === "UNUSED"
+        ? cfg.operationStatus
+        : "NORMAL";
+    const pressureAlertEligible =
+      !isUnwiredSensor && !isSensorFault && opStatusRaw === "NORMAL";
+    const isOvercharge = pressureAlertEligible && calibratedBar > overchargeThresholdBar;
+    const isSensorLimit = pressureAlertEligible && calibratedBar >= sensorMaxBar;
+    const pressureAlert = isSensorLimit
+      ? "SENSOR_LIMIT"
+      : isOvercharge
+      ? "OVERCHARGE"
+      : null;
+
     return {
       ...cfg,
+      sensorMaxBar,
+      overchargeThresholdBar,
+      isOvercharge,
+      isSensorLimit,
+      pressureAlert,
       rawBar,
       // 예비대기(valveState === 1) 실린더도 1차측 압력센서 잔량을 그대로 보존하여 빈 통 여부 및 기밀 상태를 실시간 감시
       pressureBar: cleanPressure,
@@ -257,6 +318,62 @@ function evaluateChannels(rawRegisters, valveRegisters, channelConfigs, options 
  * @param {Function} writeValveCallback (chIndex0to23, value0or1, reason) => Promise<void>
  * @param {Function} notifyAlertCallback (alertObj) => void
  */
+/**
+ * v2.30: 과충전(OVERCHARGE)·센서 한계(SENSOR_LIMIT) 위험 이벤트 — 상태 진입(edge-triggered) 시 1회만 기록
+ *  · 매 틱(1초 폴링)마다 같은 경보가 도배되지 않도록 직전 틱 상태와 비교해 새로 진입할 때만 감사로그·알림을 냅니다.
+ *  · 정상 압력으로 복귀하면 추적 상태를 삭제해 다음 진입 때 다시 경보합니다.
+ *  · 채널의 isOvercharge / isSensorLimit 는 evaluateChannels()가 미연결·센서고장·점검중·사용안함을 제외하고 계산합니다.
+ */
+function evaluatePressureAlerts(evaluatedChannels, notifyAlertCallback) {
+  if (!Array.isArray(evaluatedChannels)) return;
+  for (const ch of evaluatedChannels) {
+    if (!ch || ch.id === undefined) continue;
+    const isOver = ch.isOvercharge === true;
+    const isLimit = ch.isSensorLimit === true;
+    const prev = pressureAlertState[ch.id] || { overcharge: false, sensorLimit: false };
+    const chCode = `CH-${String(ch.id).padStart(2, "0")}`;
+    const gasLabel = ch.gasName || ch.gasCode || "";
+    const pressureText = Number(ch.pressureBar || 0).toFixed(1);
+
+    if (isOver && !prev.overcharge) {
+      const threshold =
+        ch.overchargeThresholdBar !== undefined
+          ? ch.overchargeThresholdBar
+          : getOverchargeThresholdBar(ch.maxBar);
+      const msg = `🚨 [과충전] ${chCode} ${gasLabel} 압력 ${pressureText} bar — 과충전 기준 ${threshold} bar(충전 기준압력 ${Number(ch.maxBar || 150)} bar의 105%) 초과`;
+      logAudit("SMART-AI", "OVERCHARGE", chCode, msg);
+      if (typeof notifyAlertCallback === "function") {
+        notifyAlertCallback({
+          level: "DANGER",
+          code: "OVERCHARGE",
+          channelId: ch.id,
+          message: msg,
+        });
+      }
+    }
+    if (isLimit && !prev.sensorLimit) {
+      const sensorMax = Number(ch.sensorMaxBar) > 0 ? Number(ch.sensorMaxBar) : 160.0;
+      const msg = `🚨 [센서한계] ${chCode} ${gasLabel} 압력 ${pressureText} bar — 압력센서 상한 ${sensorMax} bar 이상 도달 (측정 범위 초과 위험)`;
+      logAudit("SMART-AI", "SENSOR_LIMIT", chCode, msg);
+      if (typeof notifyAlertCallback === "function") {
+        notifyAlertCallback({
+          level: "DANGER",
+          code: "SENSOR_LIMIT",
+          channelId: ch.id,
+          message: msg,
+        });
+      }
+    }
+
+    if (!isOver && !isLimit) {
+      // 정상 압력 복귀 → 리셋 (다음 과충전·센서한계 진입 시 다시 경보)
+      delete pressureAlertState[ch.id];
+    } else {
+      pressureAlertState[ch.id] = { overcharge: isOver, sensorLimit: isLimit };
+    }
+  }
+}
+
 async function evaluateBanksAndSwitch(
   bankConfigs,
   evaluatedChannels,
@@ -266,6 +383,9 @@ async function evaluateBanksAndSwitch(
 ) {
   let settingsChanged = false;
   const rawValves = Array.isArray(options.rawValves) ? options.rawValves : null;
+
+  // v2.30: 과충전·센서 한계 위험 이벤트 (엣지트리거)
+  evaluatePressureAlerts(evaluatedChannels, notifyAlertCallback);
 
   const updatedBanks = [];
 
@@ -654,6 +774,9 @@ module.exports = {
   evaluateChannels,
   evaluateBanksAndSwitch,
   resetCabinetStartTracking,
+  resetPressureAlertTracking,
+  getOverchargeThresholdBar,
+  OVERCHARGE_RATIO,
   CABINET_DROP_TRIGGER_BAR,
   CABINET_STABLE_DELTA_BAR,
   CABINET_DEBOUNCE_TICKS,
