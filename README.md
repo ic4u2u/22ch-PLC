@@ -157,7 +157,7 @@ npm run dev:all
 ```
 
 * 개별 실행이 필요한 경우:
-  * `npm run sim:plc` : 22채널 가상 Modbus TCP PLC 서버 구동 (`127.0.0.1:8502`, 홀수 채널 가스 소모/리필 & CH22 20초 주기 `SENSOR_FAULT` 시뮬레이션)
+  * `npm run sim:plc` : 22채널 가상 Modbus TCP PLC 서버 구동 (`127.0.0.1:8502`, 홀수 채널 가스 소모/리필 & CH22 20초 주기 센서 이상 시뮬레이션 — 115% 초과 스파이크·0.0 bar 급락)
   * `npm run sim:bridge` : 중앙 브릿지 서버 구동 (`Port 4000`, WebSocket + REST API + SQLite WAL)
   * `npm run dev` : Next.js 프론트엔드 관제 서버 구동 (`Port 3000`)
 
@@ -182,7 +182,7 @@ npm run dev:all
 │   └── migrations/
 │       └── 001_init_acsc_schema.sql      # SQLite 5대 테이블 초기 마이그레이션 스키마
 ├── server/
-│   ├── mock-plc.js                       # [파일 1] 22채널 가스 소모 & CH22 센서고장 가상 Modbus PLC (Port 8502)
+│   ├── mock-plc.js                       # [파일 1] 22채널 가스 소모 & CH22 센서 이상 시뮬레이션 가상 Modbus PLC (Port 8502)
 │   ├── ls-xgt-client.js                  # [파일 2] 순수 net.Socket 기반 LS XGT 전용 프로토콜 드라이버 (Port 2004)
 │   ├── usb-tower-lamp.js                 # [파일 3] 상황실 미니 PC USB 3색 타워램프(경광등+부저) 제어 드라이버
 │   ├── plc-ws-bridge.js                  # [파일 4] 중앙 브릿지 서버 (0.5초 폴링 + WebSocket + REST API, Port 4000)

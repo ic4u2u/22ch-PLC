@@ -277,8 +277,8 @@ try {
     );
     assert.strictEqual(bankCanvasSrc.includes("Math.max(80, Math.round(standbyPressureText.length * 9.4) + 16)"), false);
   });
-  check("types.ts: APP_UPDATE_STAMP v2.31 스탬프 + 카드 배경 헬퍼/상수 export", () => {
-    assert.ok(APP_UPDATE_STAMP.startsWith("v2.31 · 업데이트: "));
+  check("types.ts: APP_UPDATE_STAMP v2.32 스탬프 + 카드 배경 헬퍼/상수 export", () => {
+    assert.ok(APP_UPDATE_STAMP.startsWith("v2.32 · 업데이트: "));
     assert.ok(APP_UPDATE_STAMP.includes("과충전/센서한계"));
     assert.ok(typesSrc.includes("export function getPressureCardTone"));
     assert.ok(typesSrc.includes("export const SENSOR_LIMIT_CARD_CLASS"));
@@ -288,9 +288,9 @@ try {
     assert.ok(typesSrc.includes("if (unit === 1 || unit === 3) return formatPressureByUnit(bar, 1, ch.maxBar);"));
     assert.strictEqual(typesSrc.includes('if (unit === 3) return `${bar.toFixed(1)} Bar`;'), false);
   });
-  check("package.json: version 2.31.0 · test 스크립트에 cabinet-v231.test.mjs 포함", () => {
+  check("package.json: version 2.32.0 · test 스크립트에 cabinet-v231.test.mjs 포함", () => {
     const pkg = JSON.parse(readSrc("package.json"));
-    assert.strictEqual(pkg.version, "2.31.0");
+    assert.strictEqual(pkg.version, "2.32.0");
     assert.ok(pkg.scripts.test.includes("node tools/cabinet-v231.test.mjs"));
   });
 } finally {

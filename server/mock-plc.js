@@ -38,7 +38,10 @@ const valves = Array.from({ length: CHANNEL_COUNT }, (_, idx) => (idx % 2 === 0 
 const refillWaitTicks = Array.from({ length: CHANNEL_COUNT }, () => 0);
 
 // 22번 채널(addr === 21) 센서 고장(SENSOR_FAULT) 20초 주기 시뮬레이션 상태
-let faultMode22 = "NORMAL"; // "NORMAL" | "WIRE_BREAK" (0) | "NOISE_SPIKE" (1950)
+//  · v2.32: 0.0 bar는 더 이상 그 자체로 단선이 아닙니다(모든 채널과 동일하게 소진=교체필요).
+//    WIRE_BREAK(0)는 직전 틱 대비 45 bar 이상 급락한 첫 틱에만 급락 단선(SENSOR_FAULT)으로 잡히고,
+//    0.0 bar가 이어지면 교체필요(DANGER)로 표시됩니다. 115% 초과 스파이크(NOISE_SPIKE)는 그대로 SENSOR_FAULT입니다.
+let faultMode22 = "NORMAL"; // "NORMAL" | "WIRE_BREAK" (0 → 급락 첫 틱만 SENSOR_FAULT) | "NOISE_SPIKE" (1950 → 115% 초과 SENSOR_FAULT)
 let tickCount = 0;
 
 // 1초 주기로 현재 열려 있는(OPEN=0) 주공급 채널만 압력 소모 및 닫힌 빈 통 리필 시뮬레이션
@@ -88,10 +91,10 @@ const vector = {
   getHoldingRegister: function (addr) {
     // Offset 0 ~ 21: 22채널 1차측 실린더 압력 영역 (%MW100 ~ %MW121)
     if (addr >= 0 && addr < CHANNEL_COUNT) {
-      // 22번 채널(addr === 21) SENSOR_FAULT 시뮬레이션
+      // 22번 채널(addr === 21) SENSOR_FAULT 시뮬레이션 (MOCK_DEMO_FAULTS=1)
       if (addr === CHANNEL_COUNT - 1) {
-        if (faultMode22 === "WIRE_BREAK") return 0; // 4~20mA 단선 급락
-        if (faultMode22 === "NOISE_SPIKE") return 1950; // 195.0 bar 노이즈 스파이크
+        if (faultMode22 === "WIRE_BREAK") return 0; // v2.32: 0.0 bar — 직전 틱 45 bar 이상 급락일 때만 SENSOR_FAULT, 이어지면 교체필요
+        if (faultMode22 === "NOISE_SPIKE") return 1950; // 195.0 bar 노이즈 스파이크 → 115% 초과 SENSOR_FAULT
       }
       return pressures[addr];
     }

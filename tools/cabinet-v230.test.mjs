@@ -645,16 +645,16 @@ try {
   const simpleSrc = readSrc("src", "components", "dashboard", "SimpleMonitorView.tsx");
   const engineSrc = readSrc("server", "lib", "smart-ai-engine.js");
 
-  check("types.ts: APP_UPDATE_STAMP v2.31 스탬프(v2.30 경고 기능 유지) + 헬퍼 export", () => {
-    assert.ok(APP_UPDATE_STAMP.startsWith("v2.31 · 업데이트: "));
+  check("types.ts: APP_UPDATE_STAMP v2.32 스탬프(v2.30 경고 기능 유지) + 헬퍼 export", () => {
+    assert.ok(APP_UPDATE_STAMP.startsWith("v2.32 · 업데이트: "));
     assert.ok(APP_UPDATE_STAMP.includes("과충전/센서한계"));
     assert.ok(typesSrc.includes("export function getCylinderPressureAlert"));
     assert.ok(typesSrc.includes("export function getCylinderBadgeLayout"));
     assert.ok(typesSrc.includes("sensorMaxBar?: number;"));
   });
-  check("package.json: version 2.31.0 · test 스크립트에 cabinet-v230.test.mjs 포함", () => {
+  check("package.json: version 2.32.0 · test 스크립트에 cabinet-v230.test.mjs 포함", () => {
     const pkg = JSON.parse(readSrc("package.json"));
-    assert.strictEqual(pkg.version, "2.31.0");
+    assert.strictEqual(pkg.version, "2.32.0");
     assert.ok(pkg.scripts.test.includes("node tools/cabinet-v230.test.mjs"));
   });
   check("ThreeBankAssemblyCanvas.tsx: 위줄 = 대기 압력(standbyPressureText) · 아래줄 = %(subText) 순서", () => {

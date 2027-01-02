@@ -54,10 +54,10 @@ export function getOperationStatusOptionLabel(status: CylinderOperationStatus): 
 
 // 상용 버전 정식 출시 전까지 화면 상단에 표시할 최신 버전 및 업데이트 일시 스탬프
 // SSR과 클라이언트 번들 간 텍스트 불일치(React #418)를 막기 위해 고정 상수로 관리합니다.
-const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2026-12-31 10:45";
+const BUILD_DATE_STAMP = process.env.NEXT_PUBLIC_BUILD_STAMP || "2027-01-02 12:00";
 
 export const APP_UPDATE_STAMP =
-  `v2.31 · 업데이트: ${BUILD_DATE_STAMP} (과충전/센서한계 카드 배경 구분 — 과충전은 어두운 배경·빨간 테두리만, 센서한계만 전체 빨간 배경 · 공급압력 숫자 강조 정리)`;
+  `v2.32 · 업데이트: ${BUILD_DATE_STAMP} (22번 채널 0.0 bar 단선 오판 제거 — 다른 뱅크와 동일하게 교체필요 처리, 과충전/센서한계 경고 유지)`;
 
 export type FacilityZone = "CABINET" | "AUTO_CHANGE";
 

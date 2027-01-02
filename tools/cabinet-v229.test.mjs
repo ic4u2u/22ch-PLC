@@ -625,9 +625,9 @@ try {
     assert.ok(svgGraphicSrc.includes("depletionAlarmMode={standalone ? \"STANDALONE\" : \"PLC_LINKED\"}"));
     assert.ok(simpleSrc.includes("unit={unit}\n            dataUnavailable={isWaitingMeasure}") || simpleSrc.includes("unit={unit}"));
   });
-  check("types.ts: APP_UPDATE_STAMP v2.31 스탬프 (v2.29 기능 유지 · 대기 압력 표시 함수 존재)", () => {
-    // v2.31에서 스탬프가 v2.31로 올라갔으므로 버전 표기만 최신으로 확인합니다.
-    assert.ok(APP_UPDATE_STAMP.startsWith("v2.31 · 업데이트: "));
+  check("types.ts: APP_UPDATE_STAMP v2.32 스탬프 (v2.29 기능 유지 · 대기 압력 표시 함수 존재)", () => {
+    // v2.32에서 스탬프가 v2.32로 올라갔으므로 버전 표기만 최신으로 확인합니다.
+    assert.ok(APP_UPDATE_STAMP.startsWith("v2.32 · 업데이트: "));
     assert.ok(typesSrc.includes("export function getStandbyPressureBadgeText"));
   });
 } finally {

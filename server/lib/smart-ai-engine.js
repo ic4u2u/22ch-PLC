@@ -2,6 +2,9 @@
  * 파일명: server/lib/smart-ai-engine.js
  * 역할:
  *  1) 24채널 4~20mA 센서 자가 진단 (SENSOR_FAULT: 단선 <0, 한계 115% 초과, 0.5초 내 45bar 이상 급락)
+ *     · v2.32: 22번 채널(CH-22, 11번 뱅크 B·수소 저장소)만 0.0 bar를 무조건 단선으로 보던 특례를 제거했습니다.
+ *       모든 채널이 같은 규칙을 따릅니다 — 0.0 bar는 소진(교체필요/DANGER), 단선은 음수 raw(< 0, PLC 소진비트 동반 시),
+ *       115% 초과 스파이크, 45 bar 이상 급락(≤ 5 bar)일 때만 SENSOR_FAULT.
  *  2) 채널별 압력 강하 속도(dP/dt) 및 실시간 잔여 소진 예상 시간 산출
  *  3) 저압(<=45 bar) -> 고압(>=90 bar, +60 bar 이상) 실린더 교체 자동 감지 및 DB 기록
  *  4) 12뱅크 Smart AI 밸브 스위칭 엔진 (0:Auto, 1:Smart AI, 2:Dual, 3:Moni) 및 STANDBY_EMPTY_WARN 감지
@@ -161,14 +164,14 @@ function evaluateChannels(rawRegisters, valveRegisters, channelConfigs, options 
       } else if (suddenDrop) {
         isSensorFault = true;
         faultReason = `${pollIntervalSec}초 내 급락 단선 감지 (-${(prev.rawBar - rawBar).toFixed(1)} bar)`;
-      } else if (idx === CHANNEL_COUNT - 1 && rawBar === 0) {
-        // 22번 채널(마지막 채널) 4~20mA 단선 급락(0 반환) 유지 구간
-        //  · v2.27 페일세이프: PLC연동 모드에서도 '소진비트 OFF + 0.0 bar = 미사용 정상'으로 덮지 않습니다.
-        isSensorFault = true;
-        faultReason = "4~20mA 전류 루프 단선 (0.0 bar 급락)";
       }
+      // v2.32: 22번 채널 0.0 bar 전용 단선 분기는 제거했습니다. 0.0 bar는 모든 채널과 동일하게
+      //        소진(교체필요/DANGER)으로 판정되며, 위의 음수 raw·115% 초과·급락일 때만 SENSOR_FAULT입니다.
     }
 
+    // 폴트 표시 유지(chatter 방지): 실제 폴트가 난 직후 같은 0.0 bar가 이어질 때만 약 2초간 표시를 유지합니다.
+    //  · 정상적인 0.0 bar 소진은 애초에 폴트를 발생시키지 않으므로(holdTicks=0) 이 분기에 걸리지 않습니다.
+    //  · 유지 틱은 매 틱 감소해 최대 2초 뒤 자동 해제되므로 오래된 폴트가 계속 고정되는 일은 없습니다.
     if (isSensorFault) {
       prev.faultHoldTicks = Math.max(2, Math.round(2 / pollIntervalSec)); // 약 2초간 폴트 표시 유지로 채터링 방지
       prev.faultReason = faultReason;
